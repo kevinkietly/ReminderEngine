@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ReminderEngine.Api/ReminderEngine.Api.csproj" />
+    <Project Path="src/ReminderEngine.Core/ReminderEngine.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ReminderEngine.Core.Tests/ReminderEngine.Core.Tests.csproj" />
+  </Folder>
+</Solution>
