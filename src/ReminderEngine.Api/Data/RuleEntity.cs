@@ -43,6 +43,9 @@ public sealed class RuleEntity
 
     public DateTimeOffset UpdatedUtc { get; set; }
 
+    /// <summary>When the rule was deleted. Deleted rules are hidden by a query filter but kept, so the send log still names them.</summary>
+    public DateTimeOffset? DeletedUtc { get; set; }
+
     /// <summary>Builds the pure Core rule the evaluator works with.</summary>
     public Rule ToCore()
     {

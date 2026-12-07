@@ -6,7 +6,7 @@ A rules-driven reminder service. Users write rules like **"when an item is due i
 
 Built with ASP.NET Core, EF Core, React + TypeScript, xUnit and GitHub Actions, deployed to Azure.
 
-> **Status:** milestone 4 of 6 (idempotent scheduler, dry run, audit log, email and SMS notifiers). See [Roadmap](#roadmap).
+> **Status:** milestone 5 of 6 (React UI: rules, items, sent-messages log). See [Roadmap](#roadmap).
 
 ## Why this project
 
@@ -38,6 +38,9 @@ src/
 tests/
   ReminderEngine.Core.Tests/  xUnit tests for the core
   ReminderEngine.Api.Tests/   Validator unit tests and API integration tests on real SQL Server
+web/                          React + TypeScript UI (Vite)
+  src/api/                    Typed API client, contract types and the useApi hook
+  src/pages/                  Rules, Items and Sent messages pages and their forms, with tests
 docs/
   SPEC.md                     Specification and design decisions
 docker-compose.yml            Local SQL Server and Mailpit (fake inbox) for development
@@ -46,7 +49,7 @@ docker-compose.yml            Local SQL Server and Mailpit (fake inbox) for deve
 
 ## Run it locally
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) (running). The commands are the same in a terminal on Windows, macOS or Linux; in VS Code use **Terminal > New Terminal** at the repository root.
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), [Docker Desktop](https://www.docker.com/products/docker-desktop/) (running), and for the web UI [Node.js 24 LTS](https://nodejs.org/) (the macOS installer from nodejs.org is the simplest; `node -v` should print v24 or later). The commands are the same in a terminal on Windows, macOS or Linux; in VS Code use **Terminal > New Terminal** at the repository root.
 
 1. **Start SQL Server and Mailpit** in Docker. SQL Server listens on `localhost,1433`, and its data survives restarts in a Docker volume. [Mailpit](https://mailpit.axllent.org/) is a fake inbox: in Development the API sends its email there, and you read it at <http://localhost:8025>. Nothing leaves your machine.
 
@@ -76,14 +79,26 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker De
 5. **Watch the scheduler send a reminder.** In the `.http` file, scroll to "Scheduler demo" and send the two requests there: a rule that fires on an item's due date, and an item due today. Within a minute:
 
    - the email appears in Mailpit at <http://localhost:8025>;
-   - `GET /api/sends` lists it with status `Sent` (this is the "sent messages" log the React page will show in milestone 5);
+   - `GET /api/sends` lists it with status `Sent` (the **Sent messages** page in the web UI, step 6, shows the same log);
    - `GET /api/audit` shows the decisions: `SendClaimed`, `SendSucceeded`, `RunCompleted`.
 
    Restart the API (stop it with **Ctrl+C**, run it again) and check `/api/sends`: still one row, and no second email. That's the idempotency described [below](#scheduler-and-idempotency-milestone-4).
 
    **Dry run:** start the API with `-- --Scheduler:DryRun=true` on the end of the `dotnet run` command. Due reminders are recorded with status `DryRun` and nothing is sent.
 
-6. **Run the tests**:
+6. **Open the web UI.** Leave the API running and open a second terminal (in VS Code, the **+** in the terminal panel):
+
+   ```bash
+   cd web
+   npm install      # first time only, and after package.json changes
+   npm run dev
+   ```
+
+   Open <http://localhost:5173>. You get three pages: **Rules**, **Items** and **Sent messages**, with **New rule** and **New item** buttons. The dev server forwards every `/api` request to the API on port 5203, so both must be running; if the API is stopped, the pages say they can't reach it. Edits to files under `web/src` show in the browser as soon as you save.
+
+   Try it: create a rule with an empty name and days set to `-2` to see the API's validation messages next to each field. Then create a rule for "0 days before DueDate" with a send time a minute or two from now, add an item (with an email) whose DueDate is today, and watch **Sent messages** (press **Refresh**) after the next scheduler run. Every enabled rule is checked against every item, so one rule can send several messages.
+
+7. **Run the tests**:
 
    ```bash
    dotnet test
@@ -91,7 +106,24 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker De
 
    Docker must be running: the integration tests start their own throwaway SQL Server and Mailpit containers and don't touch your local database. In VS Code the **Testing** panel (flask icon) runs and debugs single tests.
 
+   The web UI has its own tests, which need neither Docker nor the API:
+
+   ```bash
+   cd web
+   npm test             # run once
+   npm run test:watch   # rerun on every save
+   npm run typecheck && npm run lint && npm run build   # what CI also checks
+   ```
+
 To stop the database and Mailpit, run `docker compose down`. Add `-v` to delete the data as well.
+
+**Starting over with an empty database:** stop the API (**Ctrl+C**), then run these from the repository root and start the API again:
+
+```bash
+docker compose down -v     # removes the SQL Server and Mailpit containers and their data
+docker compose up -d       # fresh, empty containers (give SQL Server about 20 seconds)
+dotnet ef database update --project src/ReminderEngine.Api   # recreate the tables
+```
 
 **Sending real SMS with a Twilio trial account (optional).** SMS only goes to the log unless you turn Twilio on. Keep the credentials in user secrets, which live in your user profile and are never committed:
 
@@ -118,7 +150,7 @@ dotnet user-secrets --project src/ReminderEngine.Api set "ConnectionStrings:Remi
 - [x] 2. Rules core: model and pure evaluator, edge-case tests (date offsets, duplicate firing)
 - [x] 3. ASP.NET Core API with EF Core, validation, integration tests
 - [x] 4. Idempotent scheduler, dry-run mode, audit log, notifier interface, sent-messages log
-- [ ] 5. Minimal React UI: rule list, create form, send log
+- [x] 5. Minimal React UI: rule list, create form, send log
 - [ ] 6. Azure deployment, demo GIF, README polish
 
 ## Design decisions
@@ -168,8 +200,10 @@ A test runs the evaluator every minute for two days and checks the reminder is s
 | `POST` | `/api/rules` | 201 with a `Location` header, or 400 |
 | `PUT` | `/api/rules/{id}` | 200, 400 or 404. Replaces the whole rule |
 | `POST` | `/api/rules/{id}/enable`, `/disable` | 200 or 404. Repeating it is harmless |
+| `DELETE` | `/api/rules/{id}` | 204 or 404. Soft delete (milestone 5, see below). Repeating it is harmless |
 | `GET` | `/api/items`, `/api/items/{id}` | 200, or 404 |
 | `POST` | `/api/items` | 201 or 400 |
+| `DELETE` | `/api/items/{id}` | 204 or 404. Soft delete |
 | `GET` | `/health` | 200 |
 
 A rule in JSON:
@@ -185,7 +219,7 @@ A rule in JSON:
 }
 ```
 
-Enable and disable are separate actions rather than a field you `PUT`, so the UI can flip a rule without resending it, and the scheduler's audit log (milestone 4) can record them as named events. There is no delete yet, because the spec doesn't call for one and deleting a rule raises questions about its send history that belong to milestone 4.
+Enable and disable are separate actions rather than a field you `PUT`, so the UI can flip a rule without resending it, and the scheduler's audit log (milestone 4) can record them as named events. Delete came later, in milestone 5, once the send history existed to decide what deleting should do to it (see "Deleting rules and items").
 
 **Validation.** Requests use strings and nullable values, and a hand-written validator per resource (`Validation/`) checks them before anything touches the database. Every problem comes back at once as a `400` [ValidationProblem](https://www.rfc-editor.org/rfc/rfc9457) keyed by JSON path:
 
@@ -335,8 +369,37 @@ public interface INotifier
 | `Scheduler:CatchUpWindow` | `1.00:00:00` | How late a missed reminder (or retry) may still go out |
 | `Scheduler:MaxAttempts` | `3` | Delivery attempts per reminder |
 | `Notifications:Email` / `Sms` | `Log` | `Smtp` / `Twilio` for real delivery |
+| `Notifications:Smtp:CheckCertificateRevocation` | `true` | Set `false` if TLS fails with "incomplete certificate revocation check" (seen on macOS); the certificate itself is still validated |
 
-**Not in this milestone:** the React send-log page (milestone 5), resending rows stuck in `Claimed` (by design, above), backoff between retries (a retry waits for the next run), paging beyond `limit`, and authentication.
+**Not in this milestone:** resending rows stuck in `Claimed` (by design, above), backoff between retries (a retry waits for the next run), paging beyond `limit`, and authentication.
+
+### Web UI (milestone 5)
+
+The UI in `web/` is a small React + TypeScript app built with [Vite](https://vite.dev/). It is deliberately minimal: three list pages and two forms, two runtime dependencies (React and React Router) and plain CSS.
+
+| Page | API call | What it shows |
+|---|---|---|
+| **Rules** (`/rules`) | `GET /api/rules` | Each rule with its condition in words ("3 days before DueDate"), channel, send time and zone, enabled or not |
+| **New rule** (`/rules/new`) | `POST /api/rules` | A form whose condition inputs change with the type; the API's validation messages appear under each field |
+| **Items** (`/items`) | `GET /api/items` | Each item with its owner's name, email and phone, and its named dates |
+| **New item** (`/items/new`) | `POST /api/items` | Title, owner, and any number of named dates ("DueDate", "StartDate") that rules count from |
+| **Sent messages** (`/sends`) | `GET /api/sends?limit=100` | The send log: status badge, item, rule, recipient, message, due and sent times, and the error for failed sends |
+
+**The API is the single source of truth for validation.** The form does no checking of its own (`noValidate`), so the rules live in one place, `RuleValidator`, and can't drift between C# and TypeScript. A 400 response is a `ValidationProblem` whose `errors` are keyed by JSON path (`condition.days`, `timeZoneId`). Each form input uses that same path as its `id`, so mapping an error to its input is a dictionary lookup. Keys that belong to no single input, such as `condition`, go in the summary at the top. The item form makes two checks of its own, because the API can't: two date rows with the same name would collapse into one key of the JSON `dates` object, and an empty date can't be read as a date at all (the API would reject the whole body without naming the row). Each message is tied to its input with `aria-describedby`, so a screen reader reads it too. The cost is a round trip before the user sees an error, which is fine for a form submitted once.
+
+**One typed API client.** `src/api/types.ts` mirrors the C# records in `Contracts/`, and `src/api/client.ts` is the only code that calls `fetch`. Any non-2xx response becomes an `ApiError` carrying the status and field errors, and a network failure becomes a readable "Could not reach the API" message. The types are written by hand. With three endpoints that's quicker to read than a generator; with more, I'd generate them from the API's OpenAPI document so a contract change fails the build.
+
+**No data library yet.** Each page loads once through a ten-line `useApi` hook that returns `loading`, `error` or `ok`, plus a **Refresh** button. React Query or SWR would add caching, background refetching and request de-duplication, which three pages that each load one list don't need. The hook ignores a response that arrives after you leave the page, so a slow request can't overwrite newer state.
+
+**One origin in development.** Vite's dev server proxies `/api` to `http://localhost:5203`, so the browser only talks to `localhost:5173` and the API needs no CORS policy. How the UI is served in production (static files from the API, or a separate static site) is decided with the Azure deployment in milestone 6.
+
+**Times.** Rule send times are shown as stored, in the rule's own zone (09:00 America/Vancouver). Send-log instants come from the API in UTC and are shown in the viewer's local time, as the page says. The time zone input suggests IANA names from the browser (`Intl.supportedValuesOf`) and defaults to the browser's own zone.
+
+**Deleting rules and items (soft delete).** `DELETE /api/rules/{id}` and `/api/items/{id}` set a `DeletedUtc` column instead of removing the row. An EF Core global query filter (`HasQueryFilter(r => r.DeletedUtc == null)`) hides deleted rows from every query, so the lists, `GET`/`PUT`/enable by id (now 404) and the scheduler all skip them without each query remembering to. Only the send log opts out with `IgnoreQueryFilters()`, so it still shows who and what each past message was for. The alternative, a hard delete that cascades to the `Sends` rows, would erase the audit trail and the idempotency record, which is why the foreign keys from `Sends` stay `Restrict`. In the same transaction, a delete marks that rule's or item's `WillRetry` sends as `Failed` ("Not retried: the rule was deleted."), so a retry can't send a reminder for something just deleted. A send another worker has already claimed still finishes. Deletes are audited (`RuleDeleted`, `ItemDeleted`), and deleting twice is a no-op success, like enable/disable. In the UI, Delete asks "Delete? Yes / No" in place instead of opening a browser dialog. Nothing can be undeleted yet; that would be a `POST /restore` endpoint that clears `DeletedUtc`.
+
+**Tests.** Vitest and Testing Library run in a simulated browser (jsdom) with `fetch` replaced by a fake that returns synthetic JSON, so they need neither the API nor Docker. They check what a user sees: rules render in words, an empty list offers a link to create one, the forms send the right body (each condition type; an item's dates, without empty email or phone) and shows server errors under the right inputs, and the send log labels each status, and Delete only calls the API after the second click. Queries go by label and role (`getByLabelText('Days')`), which also checks that the form is accessible. CI runs a separate `web` job for the type check, lint ([oxlint](https://oxc.rs/docs/guide/usage/linter)), tests and production build.
+
+**Not in this milestone:** editing, enabling or disabling rules from the UI (the API supports the last two), editing items, restoring deleted rules or items, the audit log page, paging, and sign-in.
 
 ## How I'd scale this
 

@@ -50,6 +50,9 @@ public sealed class ReminderDbContext(DbContextOptions<ReminderDbContext> option
             rule.Property(r => r.Channel).HasConversion<string>().HasMaxLength(10).IsUnicode(false);
             rule.Property(r => r.Template).HasMaxLength(TemplateMaxLength);
             rule.HasIndex(r => r.IsEnabled);
+
+            // Soft delete: every query skips deleted rules unless it calls IgnoreQueryFilters().
+            rule.HasQueryFilter(r => r.DeletedUtc == null);
         });
 
         modelBuilder.Entity<ItemEntity>(item =>
@@ -62,6 +65,7 @@ public sealed class ReminderDbContext(DbContextOptions<ReminderDbContext> option
             item.Property(i => i.OwnerPhone).HasMaxLength(PhoneMaxLength).IsUnicode(false);
             item.HasMany(i => i.Dates).WithOne().HasForeignKey(d => d.ItemId).OnDelete(DeleteBehavior.Cascade);
             item.Navigation(i => i.Dates).AutoInclude();
+            item.HasQueryFilter(i => i.DeletedUtc == null);
         });
 
         modelBuilder.Entity<ItemDateEntity>(date =>
@@ -94,7 +98,8 @@ public sealed class ReminderDbContext(DbContextOptions<ReminderDbContext> option
             send.Property(s => s.LastError).HasMaxLength(ErrorMaxLength);
             send.Property(s => s.ProviderMessageId).HasMaxLength(100).IsUnicode(false);
 
-            // Rules and items can't be deleted yet; Restrict keeps send history from vanishing with them.
+            // Rules and items are only ever soft-deleted, and Restrict makes sure a hard DELETE can't
+            // take their send history with them.
             send.HasOne<RuleEntity>().WithMany().HasForeignKey(s => s.RuleId).OnDelete(DeleteBehavior.Restrict);
             send.HasOne<ItemEntity>().WithMany().HasForeignKey(s => s.ItemId).OnDelete(DeleteBehavior.Restrict);
         });

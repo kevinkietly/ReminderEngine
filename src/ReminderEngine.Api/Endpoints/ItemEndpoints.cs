@@ -15,6 +15,7 @@ public static class ItemEndpoints
         items.MapGet("/", ListAsync);
         items.MapGet("/{id:guid}", GetAsync).WithName("GetItem");
         items.MapPost("/", CreateAsync);
+        items.MapDelete("/{id:guid}", DeleteAsync);
 
         return app;
     }
@@ -31,6 +32,34 @@ public static class ItemEndpoints
     {
         var item = await db.Items.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id, ct);
         return item is null ? TypedResults.NotFound() : TypedResults.Ok(item.ToResponse());
+    }
+
+    /// <summary>Soft-deletes an item; see the rule version in <see cref="RuleEndpoints"/>.</summary>
+    private static async Task<Results<NoContent, NotFound>> DeleteAsync(
+        Guid id, ReminderDbContext db, TimeProvider clock, CancellationToken ct)
+    {
+        var item = await db.Items.IgnoreQueryFilters().FirstOrDefaultAsync(i => i.Id == id, ct);
+        if (item is null)
+        {
+            return TypedResults.NotFound();
+        }
+
+        if (item.DeletedUtc is null)
+        {
+            var now = clock.GetUtcNow();
+            item.DeletedUtc = now;
+            db.AuditEntries.Add(new AuditEntryEntity
+            {
+                AtUtc = now,
+                Event = AuditEvent.ItemDeleted,
+                ItemId = item.Id,
+                Details = $"Item '{item.Title}' deleted.",
+            });
+
+            await SendCleanup.SaveDeletionAsync(db, db.Sends.Where(s => s.ItemId == id), "item", now, ct);
+        }
+
+        return TypedResults.NoContent();
     }
 
     private static async Task<Results<CreatedAtRoute<ItemResponse>, ValidationProblem>> CreateAsync(

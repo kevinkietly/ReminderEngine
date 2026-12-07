@@ -31,6 +31,10 @@ public enum AuditEvent
     RuleEnabled,
 
     RuleDisabled,
+
+    RuleDeleted,
+
+    ItemDeleted,
 }
 
 /// <summary>The <c>AuditEntries</c> table: an append-only record of scheduler decisions and rule changes.</summary>

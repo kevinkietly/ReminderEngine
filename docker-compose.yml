@@ -5,6 +5,9 @@
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
+    # SQL Server only ships an Intel (amd64) Linux image. On an Apple Silicon Mac, Docker Desktop runs it
+    # under Rosetta; naming the platform says that's intended and stops the "platform does not match" warning.
+    platform: linux/amd64
     container_name: reminderengine-sql
     environment:
       ACCEPT_EULA: "Y"

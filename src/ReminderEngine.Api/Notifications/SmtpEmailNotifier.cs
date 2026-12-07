@@ -33,7 +33,7 @@ public sealed class SmtpEmailNotifier(IOptions<SmtpOptions> options) : INotifier
             return SendResult.PermanentFailure($"Invalid email address: {ex.Message}");
         }
 
-        using var client = new SmtpClient { Timeout = _options.TimeoutSeconds * 1000 };
+        using var client = CreateClient(_options);
         try
         {
             await client.ConnectAsync(_options.Host, _options.Port, _options.Security, cancellationToken);
@@ -62,5 +62,16 @@ public sealed class SmtpEmailNotifier(IOptions<SmtpOptions> options) : INotifier
         {
             return SendResult.TransientFailure($"SMTP connection problem: {ex.Message}");
         }
+    }
+
+    /// <summary>A MailKit client configured from <paramref name="options"/>; separate so tests can check the settings.</summary>
+    public static SmtpClient CreateClient(SmtpOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return new SmtpClient
+        {
+            Timeout = options.TimeoutSeconds * 1000,
+            CheckCertificateRevocation = options.CheckCertificateRevocation,
+        };
     }
 }
