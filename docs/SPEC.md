@@ -71,6 +71,8 @@ For example: "When an item's due date is 3 days away, email its owner." A backgr
 
 Each occurrence has a natural key `(RuleId, ItemId, FireDate)` with a unique index in the database. The scheduler inserts the occurrence row *before* sending, so a second run (or a second worker instance) hits the unique constraint and skips it. Send status (`Pending`, `Sent`, `Failed`, `DryRun`) is updated afterwards.
 
+As built in milestone 4: the table is `Sends` and the statuses are `Claimed`, `Sent`, `WillRetry`, `Failed`, `DryRun` and `NoAddress`. Transient failures are retried on later runs (up to 3 attempts), each retry claimed with a conditional `UPDATE` so only one worker wins it. A crash between claiming and sending leaves the row `Claimed` and it is not resent (at most once). The README's "Scheduler and idempotency" section explains the design and trade-offs.
+
 ### 5.3 Notifiers (milestone 4)
 
 ```csharp
@@ -93,7 +95,8 @@ Implementations: a console/log notifier for local runs and tests, an SMTP or pro
 | `PUT` | `/api/rules/{id}` | Update a rule |
 | `POST` | `/api/rules/{id}/enable` / `disable` | Toggle a rule |
 | `GET` | `/api/items` / `POST` `/api/items` | Manage synthetic items |
-| `GET` | `/api/sends` | Send log, newest first *(milestone 4, with the send log itself)* |
+| `GET` | `/api/sends` | Send log, newest first, `?limit=` up to 500 *(milestone 4)* |
+| `GET` | `/api/audit` | Audit log, newest first, `?limit=` up to 500 *(milestone 4)* |
 | `GET` | `/health` | Liveness (exists from milestone 1) |
 
 Validation rejects unknown condition types, negative offsets, invalid time zones and unknown channels with `400 ProblemDetails`.
@@ -136,6 +139,6 @@ EF Core keeps the choice mostly isolated to one provider package and the migrati
 
 ### 9.2 Other
 
-- Email provider for the demo (SMTP to a test inbox such as a local Mailpit container, or a provider free tier).
-- Scheduler interval (default proposal: every minute, configurable).
-- Catch-up window after downtime (default proposal: 24 hours).
+- Email provider for the demo: **decided (milestone 4)**, SMTP via MailKit; locally to a Mailpit container. A hosted provider for the Azure demo is chosen in milestone 6.
+- Scheduler interval: **decided**, every minute, configurable (`Scheduler:Interval`).
+- Catch-up window after downtime: **decided**, 24 hours, configurable (`Scheduler:CatchUpWindow`).

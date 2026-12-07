@@ -1,6 +1,7 @@
-# Local development database. Start it with:  docker compose up -d
-# The password is for this local container only and matches appsettings.Development.json.
-# Never reuse it for a real or shared database.
+# Local development services. Start them with:  docker compose up -d
+# - sqlserver: the database. The password is for this local container only and matches
+#   appsettings.Development.json. Never reuse it for a real or shared database.
+# - mailpit: a fake inbox. The API sends email to it in Development; read it at http://localhost:8025.
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -13,6 +14,13 @@ services:
       - "1433:1433"
     volumes:
       - reminderengine-sql-data:/var/opt/mssql
+
+  mailpit:
+    image: axllent/mailpit:v1.34
+    container_name: reminderengine-mailpit
+    ports:
+      - "1025:1025"   # SMTP
+      - "8025:8025"   # web inbox
 
 volumes:
   reminderengine-sql-data:

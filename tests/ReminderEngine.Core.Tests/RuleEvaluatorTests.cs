@@ -121,6 +121,32 @@ public class RuleEvaluatorTests
     }
 
     [Fact]
+    public void Detailed_ReportsOwnerWithoutAddress_AsNoAddress()
+    {
+        var rule = Rule(new DaysBeforeDate(DueDate, 3), Channel.Sms);
+        var owner = new Contact("Email only", Email: "emailonly@example.test");
+
+        var result = _evaluator.EvaluateDetailed([rule], [ItemDue(Due, owner: owner)], FireAt);
+
+        Assert.Empty(result.Due);
+        var skipped = Assert.Single(result.NoAddress);
+        Assert.Equal(new OccurrenceKey(RuleId, ItemId, FireDate), skipped.Key);
+        Assert.Equal(Channel.Sms, skipped.Channel);
+    }
+
+    [Fact]
+    public void Detailed_DoesNotReportNoAddress_ForAlreadyFiredKey()
+    {
+        var rule = Rule(new DaysBeforeDate(DueDate, 3), Channel.Sms);
+        var owner = new Contact("Email only", Email: "emailonly@example.test");
+        var fired = new HashSet<OccurrenceKey> { new(RuleId, ItemId, FireDate) };
+
+        var result = _evaluator.EvaluateDetailed([rule], [ItemDue(Due, owner: owner)], FireAt, fired);
+
+        Assert.Empty(result.NoAddress);
+    }
+
+    [Fact]
     public void SmsRule_SendsToPhone()
     {
         var rule = Rule(new DaysBeforeDate(DueDate, 3), Channel.Sms);
