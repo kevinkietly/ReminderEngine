@@ -94,14 +94,16 @@ Implementations: a console/log notifier for local runs and tests, an SMTP or pro
 | `GET` | `/api/rules/{id}` | Get one rule |
 | `PUT` | `/api/rules/{id}` | Update a rule |
 | `POST` | `/api/rules/{id}/enable` / `disable` | Toggle a rule |
+| `DELETE` | `/api/rules/{id}` | Soft-delete a rule *(milestone 5)* |
 | `GET` | `/api/items` / `POST` `/api/items` | Manage synthetic items |
+| `DELETE` | `/api/items/{id}` | Soft-delete an item *(milestone 5)* |
 | `GET` | `/api/sends` | Send log, newest first, `?limit=` up to 500 *(milestone 4)* |
 | `GET` | `/api/audit` | Audit log, newest first, `?limit=` up to 500 *(milestone 4)* |
 | `GET` | `/health` | Liveness (exists from milestone 1) |
 
 Validation rejects unknown condition types, negative offsets, invalid time zones and unknown channels with `400 ProblemDetails`.
 
-As built in milestone 3: items also have `GET /api/items/{id}`; there is no delete yet; unknown ids return `404`. The README's "API and database" section explains the table layout.
+As built in milestone 3: items also have `GET /api/items/{id}`; unknown ids return `404`. Delete was added in milestone 5 as a soft delete that keeps send history (decided 2026-12-07). The README's "API and database" section explains the table layout.
 
 ## 7. Technology
 

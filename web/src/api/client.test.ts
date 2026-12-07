@@ -55,4 +55,12 @@ describe('api client', () => {
 
     await expect(api.listRules()).rejects.toMatchObject({ status: 0, message: expect.stringContaining('Could not reach the API') })
   })
+
+  it('sends DELETE and accepts an empty 204', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 204 }))
+
+    await expect(api.deleteItem('abc')).resolves.toBeUndefined()
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/items/abc')
+    expect(fetchMock.mock.calls[0][1]?.method).toBe('DELETE')
+  })
 })

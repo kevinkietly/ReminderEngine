@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 import { api } from '../api/client'
 import { useApi } from '../api/useApi'
+import { DeleteButton } from './DeleteButton'
 import { ErrorBox } from './ErrorBox'
 
 export function ItemsPage() {
@@ -20,7 +21,7 @@ export function ItemsPage() {
         </div>
       </header>
       <p className="muted">
-        Things with dates that rules look at. Every enabled rule is checked against every item.
+        Things with dates that rules look at. Every enabled rule is checked against every item. Deleting an item stops its reminders; messages already sent stay in the log.
       </p>
 
       {state.status === 'loading' && <p className="muted">Loading items…</p>}
@@ -37,6 +38,9 @@ export function ItemsPage() {
               <th>Title</th>
               <th>Owner</th>
               <th>Dates</th>
+              <th>
+                <span className="visually-hidden">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -57,6 +61,15 @@ export function ItemsPage() {
                       <span className="muted">{field}:</span> {date}
                     </div>
                   ))}
+                </td>
+                <td>
+                  <DeleteButton
+                    name={item.title}
+                    onDelete={async () => {
+                      await api.deleteItem(item.id)
+                      reload()
+                    }}
+                  />
                 </td>
               </tr>
             ))}

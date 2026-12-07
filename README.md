@@ -117,6 +117,14 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), [Docker Deskt
 
 To stop the database and Mailpit, run `docker compose down`. Add `-v` to delete the data as well.
 
+**Starting over with an empty database:** stop the API (**Ctrl+C**), then run these from the repository root and start the API again:
+
+```bash
+docker compose down -v     # removes the SQL Server and Mailpit containers and their data
+docker compose up -d       # fresh, empty containers (give SQL Server about 20 seconds)
+dotnet ef database update --project src/ReminderEngine.Api   # recreate the tables
+```
+
 **Sending real SMS with a Twilio trial account (optional).** SMS only goes to the log unless you turn Twilio on. Keep the credentials in user secrets, which live in your user profile and are never committed:
 
 ```bash
@@ -192,8 +200,10 @@ A test runs the evaluator every minute for two days and checks the reminder is s
 | `POST` | `/api/rules` | 201 with a `Location` header, or 400 |
 | `PUT` | `/api/rules/{id}` | 200, 400 or 404. Replaces the whole rule |
 | `POST` | `/api/rules/{id}/enable`, `/disable` | 200 or 404. Repeating it is harmless |
+| `DELETE` | `/api/rules/{id}` | 204 or 404. Soft delete (milestone 5, see below). Repeating it is harmless |
 | `GET` | `/api/items`, `/api/items/{id}` | 200, or 404 |
 | `POST` | `/api/items` | 201 or 400 |
+| `DELETE` | `/api/items/{id}` | 204 or 404. Soft delete |
 | `GET` | `/health` | 200 |
 
 A rule in JSON:
@@ -209,7 +219,7 @@ A rule in JSON:
 }
 ```
 
-Enable and disable are separate actions rather than a field you `PUT`, so the UI can flip a rule without resending it, and the scheduler's audit log (milestone 4) can record them as named events. There is no delete yet, because the spec doesn't call for one and deleting a rule raises questions about its send history that belong to milestone 4.
+Enable and disable are separate actions rather than a field you `PUT`, so the UI can flip a rule without resending it, and the scheduler's audit log (milestone 4) can record them as named events. Delete came later, in milestone 5, once the send history existed to decide what deleting should do to it (see "Deleting rules and items").
 
 **Validation.** Requests use strings and nullable values, and a hand-written validator per resource (`Validation/`) checks them before anything touches the database. Every problem comes back at once as a `400` [ValidationProblem](https://www.rfc-editor.org/rfc/rfc9457) keyed by JSON path:
 
@@ -384,9 +394,11 @@ The UI in `web/` is a small React + TypeScript app built with [Vite](https://vit
 
 **Times.** Rule send times are shown as stored, in the rule's own zone (09:00 America/Vancouver). Send-log instants come from the API in UTC and are shown in the viewer's local time, as the page says. The time zone input suggests IANA names from the browser (`Intl.supportedValuesOf`) and defaults to the browser's own zone.
 
-**Tests.** Vitest and Testing Library run in a simulated browser (jsdom) with `fetch` replaced by a fake that returns synthetic JSON, so they need neither the API nor Docker. They check what a user sees: rules render in words, an empty list offers a link to create one, the forms send the right body (each condition type; an item's dates, without empty email or phone) and shows server errors under the right inputs, and the send log labels each status. Queries go by label and role (`getByLabelText('Days')`), which also checks that the form is accessible. CI runs a separate `web` job for the type check, lint ([oxlint](https://oxc.rs/docs/guide/usage/linter)), tests and production build.
+**Deleting rules and items (soft delete).** `DELETE /api/rules/{id}` and `/api/items/{id}` set a `DeletedUtc` column instead of removing the row. An EF Core global query filter (`HasQueryFilter(r => r.DeletedUtc == null)`) hides deleted rows from every query, so the lists, `GET`/`PUT`/enable by id (now 404) and the scheduler all skip them without each query remembering to. Only the send log opts out with `IgnoreQueryFilters()`, so it still shows who and what each past message was for. The alternative, a hard delete that cascades to the `Sends` rows, would erase the audit trail and the idempotency record, which is why the foreign keys from `Sends` stay `Restrict`. In the same transaction, a delete marks that rule's or item's `WillRetry` sends as `Failed` ("Not retried: the rule was deleted."), so a retry can't send a reminder for something just deleted. A send another worker has already claimed still finishes. Deletes are audited (`RuleDeleted`, `ItemDeleted`), and deleting twice is a no-op success, like enable/disable. In the UI, Delete asks "Delete? Yes / No" in place instead of opening a browser dialog. Nothing can be undeleted yet; that would be a `POST /restore` endpoint that clears `DeletedUtc`.
 
-**Not in this milestone:** editing, enabling or disabling rules from the UI (the API supports the last two), editing or deleting items, the audit log page, paging, and sign-in.
+**Tests.** Vitest and Testing Library run in a simulated browser (jsdom) with `fetch` replaced by a fake that returns synthetic JSON, so they need neither the API nor Docker. They check what a user sees: rules render in words, an empty list offers a link to create one, the forms send the right body (each condition type; an item's dates, without empty email or phone) and shows server errors under the right inputs, and the send log labels each status, and Delete only calls the API after the second click. Queries go by label and role (`getByLabelText('Days')`), which also checks that the form is accessible. CI runs a separate `web` job for the type check, lint ([oxlint](https://oxc.rs/docs/guide/usage/linter)), tests and production build.
+
+**Not in this milestone:** editing, enabling or disabling rules from the UI (the API supports the last two), editing items, restoring deleted rules or items, the audit log page, paging, and sign-in.
 
 ## How I'd scale this
 

@@ -45,7 +45,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiError(response.status, message, problem?.errors ?? {})
   }
 
-  return (await response.json()) as T
+  // 204 No Content (a delete) has no body to parse.
+  return response.status === 204 ? (undefined as T) : ((await response.json()) as T)
 }
 
 export const api = {
@@ -54,10 +55,14 @@ export const api = {
   createRule: (rule: RuleRequest) =>
     request<Rule>('/api/rules', { method: 'POST', body: JSON.stringify(rule) }),
 
+  deleteRule: (id: string) => request<void>(`/api/rules/${id}`, { method: 'DELETE' }),
+
   listItems: () => request<Item[]>('/api/items'),
 
   createItem: (item: ItemRequest) =>
     request<Item>('/api/items', { method: 'POST', body: JSON.stringify(item) }),
+
+  deleteItem: (id: string) => request<void>(`/api/items/${id}`, { method: 'DELETE' }),
 
   listSends: (limit = 100) => request<Send[]>(`/api/sends?limit=${limit}`),
 }

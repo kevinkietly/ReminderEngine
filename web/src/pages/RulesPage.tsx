@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import { api } from '../api/client'
 import { useApi } from '../api/useApi'
 import { describeCondition, formatChannel, formatTime } from '../format'
+import { DeleteButton } from './DeleteButton'
 import { ErrorBox } from './ErrorBox'
 
 export function RulesPage() {
@@ -21,6 +22,8 @@ export function RulesPage() {
         </div>
       </header>
 
+      <p className="muted">Deleting a rule stops it firing; messages it already sent stay in the log.</p>
+
       {state.status === 'loading' && <p className="muted">Loading rules…</p>}
       {state.status === 'error' && <ErrorBox error={state.error} />}
       {state.status === 'ok' && state.data.length === 0 && (
@@ -37,6 +40,9 @@ export function RulesPage() {
               <th>Channel</th>
               <th>Sends at</th>
               <th>Status</th>
+              <th>
+                <span className="visually-hidden">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -56,6 +62,15 @@ export function RulesPage() {
                   <span className={`badge ${rule.isEnabled ? 'badge-ok' : 'badge-off'}`}>
                     {rule.isEnabled ? 'Enabled' : 'Disabled'}
                   </span>
+                </td>
+                <td>
+                  <DeleteButton
+                    name={rule.name}
+                    onDelete={async () => {
+                      await api.deleteRule(rule.id)
+                      reload()
+                    }}
+                  />
                 </td>
               </tr>
             ))}

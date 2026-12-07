@@ -1,7 +1,8 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
-import { anItem, mockFetch } from '../test/fakeApi'
+import { anItem, mockFetch, mockFetchSequence } from '../test/fakeApi'
 import { ItemsPage } from './ItemsPage'
 
 function renderPage() {
@@ -36,5 +37,17 @@ describe('ItemsPage', () => {
     renderPage()
 
     expect(await screen.findByRole('link', { name: 'Add the first one' })).toHaveAttribute('href', '/items/new')
+  })
+
+  it('deletes an item and shows the error if the API refuses', async () => {
+    const user = userEvent.setup()
+    mockFetchSequence([200, [anItem()]], [404, { title: 'Not Found', status: 404 }])
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Delete Renew test certificate' }))
+    await user.click(screen.getByRole('button', { name: 'Yes, delete Renew test certificate' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not Found')
+    expect(screen.getByText('Renew test certificate')).toBeInTheDocument()
   })
 })

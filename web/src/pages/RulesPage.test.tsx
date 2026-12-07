@@ -1,7 +1,8 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
-import { aRule, mockFetch } from '../test/fakeApi'
+import { aRule, mockFetch, mockFetchSequence } from '../test/fakeApi'
 import { RulesPage } from './RulesPage'
 
 function renderPage() {
@@ -53,5 +54,33 @@ describe('RulesPage', () => {
     renderPage()
 
     expect(await screen.findByRole('alert')).toHaveTextContent('An error occurred while processing your request.')
+  })
+
+  it('deletes a rule after a second click, then reloads the list', async () => {
+    const user = userEvent.setup()
+    const other = aRule({ id: 'other', name: 'Overdue by a day' })
+    const fetchMock = mockFetchSequence([200, [aRule(), other]], [204, null], [200, [other]])
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Delete Due in 3 days' }))
+    expect(fetchMock).toHaveBeenCalledTimes(1) // asking, not deleting yet
+    await user.click(screen.getByRole('button', { name: 'Yes, delete Due in 3 days' }))
+
+    expect(await screen.findByText('Overdue by a day')).toBeInTheDocument()
+    expect(screen.queryByText('Due in 3 days')).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/rules/11111111-1111-1111-1111-111111111111')
+    expect(fetchMock.mock.calls[1][1]?.method).toBe('DELETE')
+  })
+
+  it('can back out of a delete', async () => {
+    const user = userEvent.setup()
+    const fetchMock = mockFetch(200, [aRule()])
+    renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Delete Due in 3 days' }))
+    await user.click(screen.getByRole('button', { name: 'No' }))
+
+    expect(screen.getByRole('button', { name: 'Delete Due in 3 days' })).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

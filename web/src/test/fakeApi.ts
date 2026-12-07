@@ -11,6 +11,20 @@ export function mockFetch(status: number, body: unknown) {
   )
 }
 
+/** Like mockFetch, but answers each call in turn with the next [status, body]. 204 has no body. */
+export function mockFetchSequence(...responses: [number, unknown][]) {
+  const spy = vi.spyOn(globalThis, 'fetch')
+  for (const [status, body] of responses) {
+    spy.mockResolvedValueOnce(
+      new Response(status === 204 ? null : JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+  }
+  return spy
+}
+
 // Synthetic test data, shaped like the API's JSON.
 
 export function aRule(overrides: Partial<Rule> = {}): Rule {
