@@ -91,6 +91,9 @@ namespace ReminderEngine.Api.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedUtc")
                         .HasColumnType("datetimeoffset");
 
+                    b.Property<DateTimeOffset?>("DeletedUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<string>("OwnerEmail")
                         .HasMaxLength(254)
                         .HasColumnType("nvarchar(254)");
@@ -145,6 +148,9 @@ namespace ReminderEngine.Api.Data.Migrations
                         .HasColumnType("varchar(20)");
 
                     b.Property<DateTimeOffset>("CreatedUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("DeletedUtc")
                         .HasColumnType("datetimeoffset");
 
                     b.Property<bool>("IsEnabled")

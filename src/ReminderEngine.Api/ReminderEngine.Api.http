@@ -57,6 +57,12 @@ POST {{baseUrl}}/api/rules/{{createRule.response.body.$.id}}/disable
 ### Enable it
 POST {{baseUrl}}/api/rules/{{createRule.response.body.$.id}}/enable
 
+### Delete it (soft delete: hidden and no longer fires, but the send log keeps its history). Returns 204.
+DELETE {{baseUrl}}/api/rules/{{createRule.response.body.$.id}}
+
+### Delete the item created above. Returns 204.
+DELETE {{baseUrl}}/api/items/{{createItem.response.body.$.id}}
+
 ### Invalid rule: returns 400 with an error per field
 POST {{baseUrl}}/api/rules
 Content-Type: application/json

@@ -18,6 +18,9 @@ public sealed class ItemEntity
 
     public DateTimeOffset CreatedUtc { get; set; }
 
+    /// <summary>When the item was deleted. Deleted items are hidden by a query filter but kept, so the send log still names them.</summary>
+    public DateTimeOffset? DeletedUtc { get; set; }
+
     /// <summary>Named dates such as <c>DueDate</c>, one row each in <c>ItemDates</c>.</summary>
     public Collection<ItemDateEntity> Dates { get; } = [];
 

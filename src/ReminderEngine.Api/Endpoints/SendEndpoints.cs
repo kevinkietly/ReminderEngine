@@ -26,9 +26,10 @@ public static class SendEndpoints
         }
 
         var sends = await (
+                // The log keeps sends for deleted rules and items, so look past the soft-delete filter.
                 from s in db.Sends.AsNoTracking()
-                join r in db.Rules on s.RuleId equals r.Id
-                join i in db.Items on s.ItemId equals i.Id
+                join r in db.Rules.IgnoreQueryFilters() on s.RuleId equals r.Id
+                join i in db.Items.IgnoreQueryFilters() on s.ItemId equals i.Id
                 orderby s.CreatedUtc descending, s.Id descending
                 select new SendResponse(
                     s.Id, s.RuleId, r.Name, s.ItemId, i.Title, s.FireDate, s.DueAtUtc, s.Channel.ToString(), s.Recipient,

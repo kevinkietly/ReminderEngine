@@ -20,6 +20,7 @@ public static class RuleEndpoints
             SetEnabledAsync(id, true, db, clock, ct));
         rules.MapPost("/{id:guid}/disable", (Guid id, ReminderDbContext db, TimeProvider clock, CancellationToken ct) =>
             SetEnabledAsync(id, false, db, clock, ct));
+        rules.MapDelete("/{id:guid}", DeleteAsync);
 
         return app;
     }
@@ -75,6 +76,38 @@ public static class RuleEndpoints
         rule.UpdatedUtc = clock.GetUtcNow();
         await db.SaveChangesAsync(ct);
         return TypedResults.Ok(rule.ToResponse());
+    }
+
+    /// <summary>
+    /// Soft-deletes a rule: it disappears from the API and stops firing, but its row stays so the send
+    /// log and audit log still name it. Deleting a deleted rule is a no-op success, like enable/disable.
+    /// </summary>
+    private static async Task<Results<NoContent, NotFound>> DeleteAsync(
+        Guid id, ReminderDbContext db, TimeProvider clock, CancellationToken ct)
+    {
+        var rule = await db.Rules.IgnoreQueryFilters().FirstOrDefaultAsync(r => r.Id == id, ct);
+        if (rule is null)
+        {
+            return TypedResults.NotFound();
+        }
+
+        if (rule.DeletedUtc is null)
+        {
+            var now = clock.GetUtcNow();
+            rule.DeletedUtc = now;
+            rule.UpdatedUtc = now;
+            db.AuditEntries.Add(new AuditEntryEntity
+            {
+                AtUtc = now,
+                Event = AuditEvent.RuleDeleted,
+                RuleId = rule.Id,
+                Details = $"Rule '{rule.Name}' deleted.",
+            });
+
+            await SendCleanup.SaveDeletionAsync(db, db.Sends.Where(s => s.RuleId == id), "rule", now, ct);
+        }
+
+        return TypedResults.NoContent();
     }
 
     private static async Task<Results<Ok<RuleResponse>, NotFound>> SetEnabledAsync(
