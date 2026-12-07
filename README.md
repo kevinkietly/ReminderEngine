@@ -6,7 +6,11 @@ A rules-driven reminder service. Users write rules like **"when an item is due i
 
 Built with ASP.NET Core, EF Core, React + TypeScript, xUnit and GitHub Actions, deployed to Azure.
 
-> **Status:** milestone 5 of 6 (React UI: rules, items, sent-messages log). See [Roadmap](#roadmap).
+> **Status:** all six milestones done. **Live demo:** _link added after the first deployment_ (the free tier sleeps when idle, so the first page can take up to a minute; see [Deploying to Azure](#deploying-to-azure-milestone-6)).
+
+![Demo: create a "Due today" rule and an item due today, then watch the scheduler send the reminder](docs/images/demo.gif)
+
+_Creating a rule and an item in the web UI, then the send log a few seconds later. Recorded against a local run of the production build, with the scheduler set to every 5 seconds instead of every minute. All names and addresses are made up._
 
 ## Why this project
 
@@ -43,8 +47,12 @@ web/                          React + TypeScript UI (Vite)
   src/pages/                  Rules, Items and Sent messages pages and their forms, with tests
 docs/
   SPEC.md                     Specification and design decisions
+  images/demo.gif             The demo recording above
+infra/
+  main.bicep                  Azure resources: App Service, Azure SQL (free offer), managed identity
+  setup-azure.sh              One-time setup: resources, database user, GitHub OIDC sign-in
 docker-compose.yml            Local SQL Server and Mailpit (fake inbox) for development
-.github/workflows/ci.yml      Build and test on every push and pull request
+.github/workflows/ci.yml      Build and test on every push and pull request; deploy main to Azure
 ```
 
 ## Run it locally
@@ -151,7 +159,7 @@ dotnet user-secrets --project src/ReminderEngine.Api set "ConnectionStrings:Remi
 - [x] 3. ASP.NET Core API with EF Core, validation, integration tests
 - [x] 4. Idempotent scheduler, dry-run mode, audit log, notifier interface, sent-messages log
 - [x] 5. Minimal React UI: rule list, create form, send log
-- [ ] 6. Azure deployment, demo GIF, README polish
+- [x] 6. Azure deployment, demo GIF, README polish
 
 ## Design decisions
 
@@ -304,7 +312,7 @@ WHERE Id = @id AND Status = 'WillRetry' AND Attempts = @attemptsISaw
 | An in-memory set of sent keys | Lost on restart, and not shared between instances. |
 | A distributed lock or a single "leader" worker | More moving parts (lock expiry, a lock service) to protect something one unique index already protects. |
 | Row locks (`SELECT ... WITH (UPDLOCK, READPAST)`) to pick work from a queue table | A good fit for a job queue at scale; for a key that's unique by nature, the insert itself is a simpler lock. |
-| A message queue with de-duplication | Worth it at large scale (see milestone 6), overkill for one database. |
+| A message queue with de-duplication | Worth it at large scale (see [How I'd scale this](#how-id-scale-this)), overkill for one database. |
 
 **How the tests prove it** (`tests/ReminderEngine.Api.Tests/Scheduling/`), all against real SQL Server:
 
@@ -391,7 +399,7 @@ The UI in `web/` is a small React + TypeScript app built with [Vite](https://vit
 
 **No data library yet.** Each page loads once through a ten-line `useApi` hook that returns `loading`, `error` or `ok`, plus a **Refresh** button. React Query or SWR would add caching, background refetching and request de-duplication, which three pages that each load one list don't need. The hook ignores a response that arrives after you leave the page, so a slow request can't overwrite newer state.
 
-**One origin in development.** Vite's dev server proxies `/api` to `http://localhost:5203`, so the browser only talks to `localhost:5173` and the API needs no CORS policy. How the UI is served in production (static files from the API, or a separate static site) is decided with the Azure deployment in milestone 6.
+**One origin in development.** Vite's dev server proxies `/api` to `http://localhost:5203`, so the browser only talks to `localhost:5173` and the API needs no CORS policy. In production the API serves the built UI itself (see [Deploying to Azure](#deploying-to-azure-milestone-6)), so it's one origin there too.
 
 **Times.** Rule send times are shown as stored, in the rule's own zone (09:00 America/Vancouver). Send-log instants come from the API in UTC and are shown in the viewer's local time, as the page says. The time zone input suggests IANA names from the browser (`Intl.supportedValuesOf`) and defaults to the browser's own zone.
 
@@ -401,9 +409,76 @@ The UI in `web/` is a small React + TypeScript app built with [Vite](https://vit
 
 **Not in this milestone:** editing, enabling or disabling rules from the UI (the API supports the last two), editing items, restoring deleted rules or items, the audit log page, paging, and sign-in.
 
+### Deploying to Azure (milestone 6)
+
+```
+                    GitHub Actions (push to main)
+                    build + test ─► publish API with UI in wwwroot ─► deploy (OIDC) ─► smoke test
+                                                                          │
+   Browser ──HTTPS──► App Service (Linux, F1)  ◄──────────────────────────┘
+                      ┌──────────────────────────────────┐
+                      │ ASP.NET Core                     │
+                      │   /            React UI (static) │
+                      │   /api/*       minimal API       │      managed identity,
+                      │   scheduler    BackgroundService │ ───► no password ───► Azure SQL Database
+                      └──────────────────────────────────┘                       (serverless, free offer)
+```
+
+**What runs where.** One App Service web app runs everything: the API, the background scheduler and the React UI. The deploy job builds the UI (`npm run build`) and copies `web/dist` into the API's `wwwroot`, so the browser gets the page and the API from the same origin and no CORS policy is needed. Page routes such as `/rules/new` fall back to `index.html` so React Router can handle them. Unknown `/api/...` paths still return a JSON 404 instead of the page, and integration tests check both cases (`tests/ReminderEngine.Api.Tests/Hosting/`). The alternative, Azure Static Web Apps for the UI with the API separate, is also free, but it means two deployments and either CORS or a linked backend, which a three-page UI doesn't need.
+
+**Cost: $0 a month, and why that shapes the design.**
+
+| Resource | Tier | Cost | Limit that matters |
+|---|---|---|---|
+| App Service plan | F1 (Free), Linux | $0 | Sleeps after about 20 idle minutes; no Always On; 60 CPU minutes a day |
+| Azure SQL Database | Serverless, [free offer](https://learn.microsoft.com/azure/azure-sql/database/free-offer) | $0 | 100,000 vCore-seconds and 32 GB a month; pauses after 15 idle minutes |
+
+The two limits interact. At its 0.5 vCore minimum, the free database can be online for about 55 hours a month. A scheduler that queries every minute around the clock would keep it awake for the whole month and use up the allowance in a little over two days. The database is set to `AutoPause` when the allowance runs out, so it pauses until next month instead of billing.
+
+On F1, the app sleeps when nobody visits, and the scheduler sleeps with it. The database then pauses as well, so it only uses vCore time while someone is looking at the demo. When the app wakes, the next scheduler run sends anything that came due while it was asleep, because of the 24-hour catch-up window from milestone 2. A reminder can arrive late, but never twice, and the idempotency key covers that case already. For a portfolio demo that's the right trade. For real users I'd set `appServiceSku=B1` in the Bicep (about US$13 a month), which turns on Always On, and move the database to a small paid tier, because it would then be awake all month.
+
+**No passwords anywhere.**
+
+- **App to database:** the web app has a system-assigned *managed identity*, an identity in Microsoft Entra ID that Azure manages for it. The connection string says `Authentication=Active Directory Managed Identity` and has no user or password. The SQL server allows Entra sign-ins only (`azureADOnlyAuthentication`), so there's no `sa`-style login to leak. The setup script makes the identity a database user (`CREATE USER [app] FROM EXTERNAL PROVIDER`).
+- **GitHub to Azure:** the deploy job signs in with *OIDC workload identity federation*. GitHub issues the job a signed token that says "repository kevinkietly/ReminderEngine, environment production". Azure trusts tokens with exactly that subject for one Entra app registration, and hands back an access token that lasts about an hour. No client secret or publish profile is stored in GitHub, so there's nothing to rotate or leak. That registration may only deploy to this one web app (the `Website Contributor` role, scoped to the site). Username and password publishing is turned off on the site.
+- The four GitHub values it needs (client, tenant and subscription ids, and the app name) are identifiers, not secrets, so they're repository *variables*.
+
+**Migrations run at startup, behind a setting.** In Azure, `Database:MigrateOnStartup=true` makes the app apply pending EF Core migrations before it starts serving. Locally it stays off, and you run `dotnet ef database update` as before. Two instances starting at once are safe, because since EF Core 9 `Migrate` takes a database-wide lock. The cost is that the app's identity needs rights to create tables (`db_owner` on its own database). With a team or a production database, I'd create an [EF Core migration bundle](https://learn.microsoft.com/ef/core/managing-schemas/migrations/applying#bundles) in CI and run it as a separate pipeline step under a separate identity. Then the running app only needs to read and write data, and a failed migration stops the deploy before new code goes out.
+
+**The public demo doesn't send real email.** The demo has no sign-in, so if it sent real email, anyone could make it send mail from my account to any address. Azure therefore uses the log notifier for both channels (`Notifications__Email=Log`). The send log still shows every rendered message, recipient and status. Real delivery still works locally through SMTP. In Azure it's a configuration change once sign-in exists, with the SMTP password kept in Key Vault and read by the managed identity.
+
+**The pipeline.** The `deploy` job in `.github/workflows/ci.yml` runs on pushes to `main` once the tests, the web checks and the infrastructure check have passed. It's skipped until the Azure variables exist, so CI was green before Azure was. A newer push can't cancel a deploy halfway through, while on other branches it still cancels the older run. After deploying, it checks `/health` (the app started), `/api/rules` (the managed identity reached SQL and the migrations ran) and `/` (the UI is served). It retries for a few minutes, because the first request may have to wake both the app and the database. A separate `infra` job compiles and lints `infra/main.bicep` on every pull request, without signing in to Azure.
+
+**Setting it up yourself.** You need an Azure subscription and the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) (`brew install azure-cli`), plus optionally [go-sqlcmd](https://learn.microsoft.com/sql/tools/sqlcmd/go-sqlcmd-utility) and the [GitHub CLI](https://cli.github.com/) to skip two manual steps.
+
+```bash
+az login
+./infra/setup-azure.sh          # RESOURCE_GROUP, LOCATION and GITHUB_REPO can be overridden with env vars
+```
+
+The script deploys `infra/main.bicep` into a new resource group, creates the database user for the app's identity, creates the Entra app with its federated credential and role, and sets the GitHub environment and variables. Then run the CI workflow on `main` (**Actions > CI > Run workflow**). To remove everything, delete the resource group (`az group delete -n rg-reminderengine`) and the Entra app (`az ad app delete --id <AZURE_CLIENT_ID>`).
+
 ## How I'd scale this
 
-_Written in milestone 6._
+The demo is a single instance on free tiers. Here is what I'd change, in order, as the number of rules, items and users grows. Each step answers a specific bottleneck, so I'd measure first and only take the steps the numbers call for.
+
+**1. Run more than one instance. The design already allows this.** The scheduler is safe with any number of workers. Claims go through the unique index on `(RuleId, ItemId, FireDate)`, and retries through a conditional `UPDATE`, so two instances never send the same reminder (milestone 4, with tests that race five workers). The API is stateless. Scaling out is a plan setting (`B1` or higher, then 2 or more instances), with Always On so the scheduler never sleeps.
+
+**2. Split the scheduler from the API.** Today they share a process, so heavy API traffic and a large scheduler run compete for the same CPU. I'd run the scheduler as its own process, for example an Azure Container Apps job that starts every minute and needs no web server, with `Scheduler:Enabled=false` on the API instances. Both scale on their own then, and a bad API deploy can't stop reminders going out.
+
+**3. Stop evaluating every rule against every item every minute.** The evaluator is O(rules × items) per run. That's fine for thousands, but not for millions. In order:
+- **Precompute the next fire time.** When a rule or item changes, compute each pair's next due instant and store it in a `ScheduledReminders` table with an index on `DueAtUtc`. A run becomes an index range scan (`WHERE DueAtUtc <= @now`), and its cost depends on what's due, not on how much data exists. The pure evaluator stays the single source of truth for *when* something is due; it just runs on writes instead of on every tick.
+- **Partition the work.** Give each worker a slice by hashing the item id (`ItemId % N`), so workers don't all contend for the same rows. The unique index still guards against duplicates if slices overlap during a rebalance.
+- **Pick up rows as a queue.** Have workers claim batches with `UPDATE TOP (100) ... WITH (READPAST, UPDLOCK)` and an `OUTPUT` clause, so each worker takes different rows without waiting on the others.
+
+**4. Put a queue between deciding and sending.** Sending email or SMS is slow and rate-limited by the provider, so it shouldn't block the scheduler. The scheduler would write the claim and an outbox row in the same transaction (the *transactional outbox* pattern), and a relay would publish them to Azure Service Bus. Send workers would read from the queue at the provider's rate limit, retrying with exponential backoff, and Service Bus's dead-letter queue would hold messages that keep failing. Service Bus duplicate detection, keyed on the occurrence key, adds another layer, and the database claim stays the source of truth. This also allows *at-least-once* delivery with providers that de-duplicate on an idempotency key, which plain SMTP can't.
+
+**5. The database.** Before anything else, add indexes for the hot queries, and keep the audit log from growing forever (partition `AuditEntries` and `Sends` by month and archive old partitions). After that: read replicas, or the Hyperscale tier, for the send-log and audit pages, so reads don't load the primary. Then shard by tenant once there are tenants. SQL Server is a comfortable fit well into millions of rows, and the scheduler's write load is one small insert and one update per reminder.
+
+**6. Operating it.** I'd send logs and metrics to Application Insights, using OpenTelemetry. The numbers to alert on are reminders due but not sent within N minutes, failed sends per hour, rows stuck in `Claimed` (each one is a possibly missed reminder under at-most-once) and run duration against the interval. I'd add deployment slots for zero-downtime swaps, and a health check that includes the database for readiness. I'd store secrets in Key Vault, read with the managed identity. And I'd add authentication (Entra ID or Entra External ID) with per-user ownership of rules and items, before a single real person uses it.
+
+**7. What I'd keep.** The pure evaluator, the natural idempotency key, claim-before-send and the closed set of condition types. They're why the system can scale out without redesigning its core: correctness doesn't depend on there being one worker.
+
 
 ## Data
 
