@@ -60,6 +60,13 @@ public sealed class SmtpOptions
 
     [Range(1, 300)]
     public int TimeoutSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// Whether TLS connections also check that the server's certificate hasn't been revoked (on by default).
+    /// The certificate chain and host name are always checked. Turn this off only where the revocation
+    /// lookup itself fails, as it can on macOS ("An incomplete certificate revocation check occurred").
+    /// </summary>
+    public bool CheckCertificateRevocation { get; set; } = true;
 }
 
 /// <summary>The <c>Notifications:Twilio</c> section, used when <see cref="NotificationOptions.Sms"/> is <c>Twilio</c>.</summary>

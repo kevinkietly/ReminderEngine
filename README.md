@@ -369,6 +369,7 @@ public interface INotifier
 | `Scheduler:CatchUpWindow` | `1.00:00:00` | How late a missed reminder (or retry) may still go out |
 | `Scheduler:MaxAttempts` | `3` | Delivery attempts per reminder |
 | `Notifications:Email` / `Sms` | `Log` | `Smtp` / `Twilio` for real delivery |
+| `Notifications:Smtp:CheckCertificateRevocation` | `true` | Set `false` if TLS fails with "incomplete certificate revocation check" (seen on macOS); the certificate itself is still validated |
 
 **Not in this milestone:** resending rows stuck in `Claimed` (by design, above), backoff between retries (a retry waits for the next run), paging beyond `limit`, and authentication.
 

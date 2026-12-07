@@ -31,6 +31,22 @@ public sealed class SmtpEmailNotifierTests : IAsyncLifetime
         TimeoutSeconds = 5,
     }));
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Client_FollowsTheRevocationCheckSetting(bool check)
+    {
+        using var client = SmtpEmailNotifier.CreateClient(new SmtpOptions { CheckCertificateRevocation = check, TimeoutSeconds = 7 });
+
+        Assert.Equal((check, 7000), (client.CheckCertificateRevocation, client.Timeout));
+    }
+
+    [Fact]
+    public void RevocationCheck_IsOnByDefault()
+    {
+        Assert.True(new SmtpOptions().CheckCertificateRevocation);
+    }
+
     [Fact]
     public async Task DeliversToTheInbox()
     {
