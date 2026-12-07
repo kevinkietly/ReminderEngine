@@ -4,8 +4,15 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using ReminderEngine.Api.Data;
+using ReminderEngine.Api.Notifications;
+using ReminderEngine.Api.Scheduling;
+using ReminderEngine.Core.Model;
 
 namespace ReminderEngine.Api.Tests.Infrastructure;
 
@@ -16,10 +23,23 @@ namespace ReminderEngine.Api.Tests.Infrastructure;
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
     private readonly string _environment;
+    private readonly Dictionary<string, string?> _settings;
 
-    public ApiFactory(SqlServerFixture sqlServer, string environment = "Testing")
+    /// <param name="sqlServer">The shared container.</param>
+    /// <param name="environment">ASP.NET Core environment name.</param>
+    /// <param name="settings">Extra configuration. The background scheduler is off unless a test turns it on.</param>
+    public ApiFactory(SqlServerFixture sqlServer, string environment = "Testing", IDictionary<string, string?>? settings = null)
     {
         _environment = environment;
+        _settings = new Dictionary<string, string?>
+        {
+            ["Scheduler:Enabled"] = "false",
+        };
+        foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+        {
+            _settings[key] = value;
+        }
+
         ArgumentNullException.ThrowIfNull(sqlServer);
         ConnectionString = new SqlConnectionStringBuilder(sqlServer.MasterConnectionString)
         {
@@ -31,6 +51,25 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     public FakeClock Clock { get; } = new(new DateTimeOffset(2026, 3, 2, 17, 0, 0, TimeSpan.Zero));
 
+    /// <summary>Stands in for email delivery. Records what it was asked to send.</summary>
+    public RecordingNotifier Email { get; } = new(Channel.Email);
+
+    /// <summary>Stands in for SMS delivery.</summary>
+    public RecordingNotifier Sms { get; } = new(Channel.Sms);
+
+    /// <summary>
+    /// A scheduler with its own DbContext, as a separate worker process would have. Pass interceptors
+    /// to pause it at an exact point and let another worker run first.
+    /// </summary>
+    public ReminderScheduler CreateScheduler(
+        bool dryRun = false, string workerId = "test-worker", int maxAttempts = 3, params IInterceptor[] interceptors) =>
+        new(
+            CreateDbContext(interceptors),
+            [Email, Sms],
+            Clock,
+            Options.Create(new SchedulerOptions { DryRun = dryRun, WorkerId = workerId, MaxAttempts = maxAttempts }),
+            NullLogger<ReminderScheduler>.Instance);
+
     /// <summary>Creates the database and applies every migration, like <c>dotnet ef database update</c>.</summary>
     public async Task MigrateAsync()
     {
@@ -39,19 +78,25 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     }
 
     /// <summary>A DbContext for arranging or checking rows directly, bypassing the API.</summary>
-    public ReminderDbContext CreateDbContext() =>
-        new(new DbContextOptionsBuilder<ReminderDbContext>().UseSqlServer(ConnectionString).Options);
+    public ReminderDbContext CreateDbContext(params IInterceptor[] interceptors) =>
+        new(new DbContextOptionsBuilder<ReminderDbContext>().UseSqlServer(ConnectionString).AddInterceptors(interceptors).Options);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         // "Testing" by default. The in-memory connection string is added last, so it wins even when a
         // test runs as "Development" and appsettings.Development.json is loaded.
         builder.UseEnvironment(_environment);
-        builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
+        builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>(_settings)
         {
             [$"ConnectionStrings:{DatabaseSetup.ConnectionStringName}"] = ConnectionString,
         }));
-        builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(Clock));
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<TimeProvider>(Clock);
+            services.RemoveAll<INotifier>();
+            services.AddSingleton<INotifier>(Email);
+            services.AddSingleton<INotifier>(Sms);
+        });
     }
 
     public override async ValueTask DisposeAsync()

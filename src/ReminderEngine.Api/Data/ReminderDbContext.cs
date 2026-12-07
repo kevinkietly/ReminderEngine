@@ -10,10 +10,21 @@ public sealed class ReminderDbContext(DbContextOptions<ReminderDbContext> option
     public const int TimeZoneIdMaxLength = 64;
     public const int EmailMaxLength = 254;
     public const int PhoneMaxLength = 16;
+    public const int BodyMaxLength = 4000;
+    public const int ErrorMaxLength = 1000;
+    public const int WorkerIdMaxLength = 100;
+    public const int DetailsMaxLength = 1000;
+
+    /// <summary>Name of the unique index that makes claiming an occurrence idempotent.</summary>
+    public const string OccurrenceIndexName = "UX_Sends_Occurrence";
 
     public DbSet<RuleEntity> Rules => Set<RuleEntity>();
 
     public DbSet<ItemEntity> Items => Set<ItemEntity>();
+
+    public DbSet<SendEntity> Sends => Set<SendEntity>();
+
+    public DbSet<AuditEntryEntity> AuditEntries => Set<AuditEntryEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -58,6 +69,45 @@ public sealed class ReminderDbContext(DbContextOptions<ReminderDbContext> option
             date.ToTable("ItemDates");
             date.HasKey(d => new { d.ItemId, d.Field });
             date.Property(d => d.Field).HasMaxLength(FieldMaxLength).IsUnicode(false);
+        });
+
+        modelBuilder.Entity<SendEntity>(send =>
+        {
+            send.ToTable("Sends", t => t.HasCheckConstraint(
+                "CK_Sends_Status",
+                "[Status] IN ('Claimed', 'Sent', 'WillRetry', 'Failed', 'DryRun', 'NoAddress')"));
+            send.HasKey(s => s.Id);
+            send.Ignore(s => s.Key);
+
+            // The idempotency guarantee. Inserting a second row for the same occurrence fails, whichever
+            // run or worker tries it, so exactly one of them owns the send.
+            send.HasIndex(s => new { s.RuleId, s.ItemId, s.FireDate }).IsUnique().HasDatabaseName(OccurrenceIndexName);
+            send.HasIndex(s => s.CreatedUtc);
+            send.HasIndex(s => new { s.Status, s.DueAtUtc });
+
+            send.Property(s => s.Channel).HasConversion<string>().HasMaxLength(10).IsUnicode(false);
+            send.Property(s => s.Status).HasConversion<string>().HasMaxLength(20).IsUnicode(false);
+            send.Property(s => s.Recipient).HasMaxLength(EmailMaxLength);
+            send.Property(s => s.Subject).HasMaxLength(NameMaxLength);
+            send.Property(s => s.Body).HasMaxLength(BodyMaxLength);
+            send.Property(s => s.ClaimedBy).HasMaxLength(WorkerIdMaxLength);
+            send.Property(s => s.LastError).HasMaxLength(ErrorMaxLength);
+            send.Property(s => s.ProviderMessageId).HasMaxLength(100).IsUnicode(false);
+
+            // Rules and items can't be deleted yet; Restrict keeps send history from vanishing with them.
+            send.HasOne<RuleEntity>().WithMany().HasForeignKey(s => s.RuleId).OnDelete(DeleteBehavior.Restrict);
+            send.HasOne<ItemEntity>().WithMany().HasForeignKey(s => s.ItemId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AuditEntryEntity>(audit =>
+        {
+            audit.ToTable("AuditEntries");
+            audit.HasKey(a => a.Id);
+            audit.Property(a => a.Id).UseIdentityColumn();
+            audit.Property(a => a.Event).HasConversion<string>().HasMaxLength(40).IsUnicode(false);
+            audit.Property(a => a.WorkerId).HasMaxLength(WorkerIdMaxLength);
+            audit.Property(a => a.Details).HasMaxLength(DetailsMaxLength);
+            audit.HasIndex(a => a.AtUtc);
         });
     }
 }

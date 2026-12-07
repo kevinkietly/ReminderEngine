@@ -91,6 +91,13 @@ public static class RuleEndpoints
         {
             rule.IsEnabled = enabled;
             rule.UpdatedUtc = clock.GetUtcNow();
+            db.AuditEntries.Add(new AuditEntryEntity
+            {
+                AtUtc = rule.UpdatedUtc,
+                Event = enabled ? AuditEvent.RuleEnabled : AuditEvent.RuleDisabled,
+                RuleId = rule.Id,
+                Details = $"Rule '{rule.Name}' {(enabled ? "enabled" : "disabled")}.",
+            });
             await db.SaveChangesAsync(ct);
         }
 
