@@ -17,6 +17,6 @@ public sealed record ReminderAction
 
     public Channel Channel { get; }
 
-    /// <summary>Message text. Placeholder rendering is added with the notifiers in milestone 4.</summary>
+    /// <summary>Message text, with placeholders filled by <see cref="MessageTemplate.Render"/>.</summary>
     public string Template { get; }
 }

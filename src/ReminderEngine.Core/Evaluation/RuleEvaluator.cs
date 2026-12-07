@@ -30,6 +30,18 @@ public sealed class RuleEvaluator
         IEnumerable<Rule> rules,
         IEnumerable<Item> items,
         DateTimeOffset now,
+        IReadOnlySet<OccurrenceKey>? alreadyFired = null) =>
+        EvaluateDetailed(rules, items, now, alreadyFired).Due;
+
+    /// <summary>
+    /// Like <see cref="Evaluate"/>, but also reports occurrences that are due and not yet fired
+    /// but can't be sent because the owner has no address on the rule's channel. The scheduler
+    /// records those in the send log so the gap is visible instead of silent.
+    /// </summary>
+    public EvaluationResult EvaluateDetailed(
+        IEnumerable<Rule> rules,
+        IEnumerable<Item> items,
+        DateTimeOffset now,
         IReadOnlySet<OccurrenceKey>? alreadyFired = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
@@ -40,6 +52,7 @@ public sealed class RuleEvaluator
         var itemList = items as IReadOnlyCollection<Item> ?? items.ToList();
         var seen = new HashSet<OccurrenceKey>();
         var due = new List<Occurrence>();
+        var noAddress = new List<UnsendableOccurrence>();
 
         foreach (var rule in rules)
         {
@@ -69,6 +82,7 @@ public sealed class RuleEvaluator
 
                 if (item.Owner.AddressFor(rule.Action.Channel) is not { } recipient)
                 {
+                    noAddress.Add(new UnsendableOccurrence(key, dueAt, rule.Action.Channel));
                     continue;
                 }
 
@@ -76,10 +90,8 @@ public sealed class RuleEvaluator
             }
         }
 
-        return due
-            .OrderBy(o => o.DueAtUtc)
-            .ThenBy(o => o.Key.RuleId)
-            .ThenBy(o => o.Key.ItemId)
-            .ToList();
+        return new EvaluationResult(
+            due.OrderBy(o => o.DueAtUtc).ThenBy(o => o.Key.RuleId).ThenBy(o => o.Key.ItemId).ToList(),
+            noAddress.OrderBy(o => o.DueAtUtc).ThenBy(o => o.Key.RuleId).ThenBy(o => o.Key.ItemId).ToList());
     }
 }
