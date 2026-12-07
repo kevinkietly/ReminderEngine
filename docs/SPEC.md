@@ -93,19 +93,21 @@ Implementations: a console/log notifier for local runs and tests, an SMTP or pro
 | `PUT` | `/api/rules/{id}` | Update a rule |
 | `POST` | `/api/rules/{id}/enable` / `disable` | Toggle a rule |
 | `GET` | `/api/items` / `POST` `/api/items` | Manage synthetic items |
-| `GET` | `/api/sends` | Send log, newest first |
+| `GET` | `/api/sends` | Send log, newest first *(milestone 4, with the send log itself)* |
 | `GET` | `/health` | Liveness (exists from milestone 1) |
 
 Validation rejects unknown condition types, negative offsets, invalid time zones and unknown channels with `400 ProblemDetails`.
+
+As built in milestone 3: items also have `GET /api/items/{id}`; there is no delete yet; unknown ids return `404`. The README's "API and database" section explains the table layout.
 
 ## 7. Technology
 
 | Area | Choice |
 |---|---|
 | Runtime | .NET 10 (LTS), ASP.NET Core minimal APIs |
-| Persistence | EF Core with migrations. **Open:** SQL Server or PostgreSQL (see 9.1) |
+| Persistence | EF Core with migrations on SQL Server (decided, see 9.1) |
 | Background work | `BackgroundService` with a `PeriodicTimer` |
-| Tests | xUnit; integration tests with `WebApplicationFactory` |
+| Tests | xUnit; integration tests with `WebApplicationFactory` and Testcontainers (SQL Server in Docker) |
 | Front end | React + TypeScript (Vite) |
 | CI | GitHub Actions: restore, build, test on every push and pull request |
 | Hosting | Azure App Service plus a managed database (milestone 6) |
@@ -123,7 +125,9 @@ Each milestone lands as small commits with passing tests, and nothing from a lat
 
 ## 9. Open questions
 
-### 9.1 Database (needed by milestone 3)
+### 9.1 Database (decided: SQL Server)
+
+**Decision (2026-12-07): SQL Server.** It matches existing T-SQL and SSMS experience, Azure SQL has a free offer, and it runs locally and in CI in Docker. The options considered:
 
 - **SQL Server** *(leaning)*: matches existing T-SQL and SSMS experience; Azure SQL has a free offer; runs locally in Docker. Integration tests can use Testcontainers.
 - **PostgreSQL**: lighter local setup, cheap on Azure Flexible Server, very common in job postings for .NET startups.
