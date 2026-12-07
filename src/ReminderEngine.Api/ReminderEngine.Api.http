@@ -67,3 +67,36 @@ Content-Type: application/json
   "action": { "channel": "Pigeon", "template": "Hi" },
   "timeZoneId": "Mars/Olympus_Mons"
 }
+
+### ---- Scheduler demo (milestone 4) ----
+### A rule that fires on an item's due date at midnight, so anything due today is already due.
+# @name demoRule
+POST {{baseUrl}}/api/rules
+Content-Type: application/json
+
+{
+  "name": "Due today",
+  "condition": { "type": "DaysBeforeDate", "field": "DueDate", "days": 0 },
+  "action": { "channel": "Email", "template": "Hi {owner}, {title} is due today ({fireDate})." },
+  "timeZoneId": "America/Vancouver",
+  "sendAt": "00:00:00"
+}
+
+### An item due today. Within a minute the scheduler emails it; see it at http://localhost:8025
+POST {{baseUrl}}/api/items
+Content-Type: application/json
+
+{
+  "title": "Submit synthetic expense report",
+  "owner": { "name": "Demo Owner", "email": "demo.owner@example.test" },
+  "dates": { "DueDate": "{{$localDatetime 'YYYY-MM-DD'}}" }
+}
+
+### Sent-messages log, newest first
+GET {{baseUrl}}/api/sends
+
+### The last 20 sends
+GET {{baseUrl}}/api/sends?limit=20
+
+### Audit log: scheduler decisions and rule enable/disable, newest first
+GET {{baseUrl}}/api/audit

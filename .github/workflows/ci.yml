@@ -32,10 +32,12 @@ jobs:
         with:
           global-json-file: global.json
 
-      # The API integration tests start SQL Server in Docker with Testcontainers. GitHub's Ubuntu
-      # runners have Docker already; pulling the image up front keeps that time out of the test step.
-      - name: Pull SQL Server image
-        run: docker pull mcr.microsoft.com/mssql/server:2022-latest
+      # The API integration tests start SQL Server and Mailpit in Docker with Testcontainers. GitHub's
+      # Ubuntu runners have Docker already; pulling the images up front keeps that time out of the test step.
+      - name: Pull test container images
+        run: |
+          docker pull mcr.microsoft.com/mssql/server:2022-latest
+          docker pull axllent/mailpit:v1.34
 
       - name: Restore
         run: dotnet restore
