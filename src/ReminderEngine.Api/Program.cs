@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using ReminderEngine.Api.Data;
+using ReminderEngine.Api.Endpoints;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -18,6 +19,9 @@ app.UseStatusCodePages();
 
 // Liveness probe used by CI smoke checks and, later, the Azure deployment.
 app.MapHealthChecks("/health");
+
+app.MapRuleEndpoints();
+app.MapItemEndpoints();
 
 app.Run();
 
