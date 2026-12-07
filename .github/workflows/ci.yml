@@ -17,7 +17,7 @@ jobs:
   build-and-test:
     name: Build and test
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     env:
       DOTNET_NOLOGO: true
@@ -31,6 +31,11 @@ jobs:
         uses: actions/setup-dotnet@v5
         with:
           global-json-file: global.json
+
+      # The API integration tests start SQL Server in Docker with Testcontainers. GitHub's Ubuntu
+      # runners have Docker already; pulling the image up front keeps that time out of the test step.
+      - name: Pull SQL Server image
+        run: docker pull mcr.microsoft.com/mssql/server:2022-latest
 
       - name: Restore
         run: dotnet restore
