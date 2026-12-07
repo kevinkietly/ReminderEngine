@@ -6,7 +6,7 @@ A rules-driven reminder service. Users write rules like **"when an item is due i
 
 Built with ASP.NET Core, EF Core, React + TypeScript, xUnit and GitHub Actions, deployed to Azure.
 
-> **Status:** milestone 5 of 6 (React UI: rule list, create-rule form, sent-messages log). See [Roadmap](#roadmap).
+> **Status:** milestone 5 of 6 (React UI: rules, items, sent-messages log). See [Roadmap](#roadmap).
 
 ## Why this project
 
@@ -40,7 +40,7 @@ tests/
   ReminderEngine.Api.Tests/   Validator unit tests and API integration tests on real SQL Server
 web/                          React + TypeScript UI (Vite)
   src/api/                    Typed API client, contract types and the useApi hook
-  src/pages/                  Rules, New rule and Sent messages pages, with their tests
+  src/pages/                  Rules, Items and Sent messages pages and their forms, with tests
 docs/
   SPEC.md                     Specification and design decisions
 docker-compose.yml            Local SQL Server and Mailpit (fake inbox) for development
@@ -94,9 +94,9 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), [Docker Deskt
    npm run dev
    ```
 
-   Open <http://localhost:5173>. You get three pages: **Rules**, **New rule** and **Sent messages**. The dev server forwards every `/api` request to the API on port 5203, so both must be running; if the API is stopped, the pages say they can't reach it. Edits to files under `web/src` show in the browser as soon as you save.
+   Open <http://localhost:5173>. You get three pages: **Rules**, **Items** and **Sent messages**, with **New rule** and **New item** buttons. The dev server forwards every `/api` request to the API on port 5203, so both must be running; if the API is stopped, the pages say they can't reach it. Edits to files under `web/src` show in the browser as soon as you save.
 
-   Try it: create a rule with an empty name and days set to `-2` to see the API's validation messages next to each field. Then create the "Due today" rule from step 5 in the form, and watch **Sent messages** (press **Refresh**) after the next scheduler run.
+   Try it: create a rule with an empty name and days set to `-2` to see the API's validation messages next to each field. Then create a rule for "0 days before DueDate" with a send time a minute or two from now, add an item (with an email) whose DueDate is today, and watch **Sent messages** (press **Refresh**) after the next scheduler run. Every enabled rule is checked against every item, so one rule can send several messages.
 
 7. **Run the tests**:
 
@@ -364,15 +364,17 @@ public interface INotifier
 
 ### Web UI (milestone 5)
 
-The UI in `web/` is a small React + TypeScript app built with [Vite](https://vite.dev/). It is deliberately minimal: three pages, two runtime dependencies (React and React Router) and plain CSS.
+The UI in `web/` is a small React + TypeScript app built with [Vite](https://vite.dev/). It is deliberately minimal: three list pages and two forms, two runtime dependencies (React and React Router) and plain CSS.
 
 | Page | API call | What it shows |
 |---|---|---|
 | **Rules** (`/rules`) | `GET /api/rules` | Each rule with its condition in words ("3 days before DueDate"), channel, send time and zone, enabled or not |
 | **New rule** (`/rules/new`) | `POST /api/rules` | A form whose condition inputs change with the type; the API's validation messages appear under each field |
+| **Items** (`/items`) | `GET /api/items` | Each item with its owner's name, email and phone, and its named dates |
+| **New item** (`/items/new`) | `POST /api/items` | Title, owner, and any number of named dates ("DueDate", "StartDate") that rules count from |
 | **Sent messages** (`/sends`) | `GET /api/sends?limit=100` | The send log: status badge, item, rule, recipient, message, due and sent times, and the error for failed sends |
 
-**The API is the single source of truth for validation.** The form does no checking of its own (`noValidate`), so the rules live in one place, `RuleValidator`, and can't drift between C# and TypeScript. A 400 response is a `ValidationProblem` whose `errors` are keyed by JSON path (`condition.days`, `timeZoneId`). Each form input uses that same path as its `id`, so mapping an error to its input is a dictionary lookup. Keys that belong to no single input, such as `condition`, go in the summary at the top. Each message is tied to its input with `aria-describedby`, so a screen reader reads it too. The cost is a round trip before the user sees an error, which is fine for a form submitted once.
+**The API is the single source of truth for validation.** The form does no checking of its own (`noValidate`), so the rules live in one place, `RuleValidator`, and can't drift between C# and TypeScript. A 400 response is a `ValidationProblem` whose `errors` are keyed by JSON path (`condition.days`, `timeZoneId`). Each form input uses that same path as its `id`, so mapping an error to its input is a dictionary lookup. Keys that belong to no single input, such as `condition`, go in the summary at the top. The item form makes two checks of its own, because the API can't: two date rows with the same name would collapse into one key of the JSON `dates` object, and an empty date can't be read as a date at all (the API would reject the whole body without naming the row). Each message is tied to its input with `aria-describedby`, so a screen reader reads it too. The cost is a round trip before the user sees an error, which is fine for a form submitted once.
 
 **One typed API client.** `src/api/types.ts` mirrors the C# records in `Contracts/`, and `src/api/client.ts` is the only code that calls `fetch`. Any non-2xx response becomes an `ApiError` carrying the status and field errors, and a network failure becomes a readable "Could not reach the API" message. The types are written by hand. With three endpoints that's quicker to read than a generator; with more, I'd generate them from the API's OpenAPI document so a contract change fails the build.
 
@@ -382,9 +384,9 @@ The UI in `web/` is a small React + TypeScript app built with [Vite](https://vit
 
 **Times.** Rule send times are shown as stored, in the rule's own zone (09:00 America/Vancouver). Send-log instants come from the API in UTC and are shown in the viewer's local time, as the page says. The time zone input suggests IANA names from the browser (`Intl.supportedValuesOf`) and defaults to the browser's own zone.
 
-**Tests.** Vitest and Testing Library run in a simulated browser (jsdom) with `fetch` replaced by a fake that returns synthetic JSON, so they need neither the API nor Docker. They check what a user sees: rules render in words, an empty list offers a link to create one, the form sends the right body for each condition type and shows server errors under the right inputs, and the send log labels each status. Queries go by label and role (`getByLabelText('Days')`), which also checks that the form is accessible. CI runs a separate `web` job for the type check, lint ([oxlint](https://oxc.rs/docs/guide/usage/linter)), tests and production build.
+**Tests.** Vitest and Testing Library run in a simulated browser (jsdom) with `fetch` replaced by a fake that returns synthetic JSON, so they need neither the API nor Docker. They check what a user sees: rules render in words, an empty list offers a link to create one, the forms send the right body (each condition type; an item's dates, without empty email or phone) and shows server errors under the right inputs, and the send log labels each status. Queries go by label and role (`getByLabelText('Days')`), which also checks that the form is accessible. CI runs a separate `web` job for the type check, lint ([oxlint](https://oxc.rs/docs/guide/usage/linter)), tests and production build.
 
-**Not in this milestone:** editing, enabling or disabling rules from the UI (the API supports the last two), creating items (use the `.http` file), the audit log page, paging, and sign-in.
+**Not in this milestone:** editing, enabling or disabling rules from the UI (the API supports the last two), editing or deleting items, the audit log page, paging, and sign-in.
 
 ## How I'd scale this
 

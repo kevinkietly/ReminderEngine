@@ -247,3 +247,13 @@ textarea {
   gap: 0.5rem;
   align-items: center;
 }
+
+.date-input {
+  display: flex;
+  gap: 0.5rem;
+  align-items: end;
+}
+
+.date-input .field {
+  flex: 1;
+}

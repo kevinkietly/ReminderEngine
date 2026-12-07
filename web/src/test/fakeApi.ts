@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import type { Rule, Send } from '../api/types'
+import type { Item, Rule, Send } from '../api/types'
 
 /** Replaces window.fetch with a fake that answers with the given status and JSON body. */
 export function mockFetch(status: number, body: unknown) {
@@ -49,6 +49,17 @@ export function aSend(overrides: Partial<Send> = {}): Send {
     createdUtc: '2027-01-12T17:00:05+00:00',
     updatedUtc: '2027-01-12T17:00:06+00:00',
     sentUtc: '2027-01-12T17:00:06+00:00',
+    ...overrides,
+  }
+}
+
+export function anItem(overrides: Partial<Item> = {}): Item {
+  return {
+    id: '33333333-3333-3333-3333-333333333333',
+    title: 'Renew test certificate',
+    owner: { name: 'Test Owner', email: 'owner@example.com', phone: null },
+    dates: { DueDate: '2027-01-15' },
+    createdUtc: '2027-01-01T00:00:00+00:00',
     ...overrides,
   }
 }

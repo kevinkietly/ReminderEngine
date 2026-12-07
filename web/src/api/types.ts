@@ -35,6 +35,29 @@ export interface RuleRequest {
   isEnabled: boolean
 }
 
+export interface Owner {
+  name: string
+  email: string | null
+  phone: string | null
+}
+
+/** A thing with dates that rules look at, for example a certificate with a DueDate. */
+export interface Item {
+  id: string
+  title: string
+  owner: Owner
+  /** Date field name to date, for example { "DueDate": "2027-01-15" }. */
+  dates: Record<string, string>
+  createdUtc: string
+}
+
+/** Body of POST /api/items. Email and phone are optional; phone is E.164, like +15555550100. */
+export interface ItemRequest {
+  title: string
+  owner: { name: string; email?: string; phone?: string }
+  dates: Record<string, string>
+}
+
 /** One row of GET /api/sends, the sent-messages log. */
 export interface Send {
   id: string

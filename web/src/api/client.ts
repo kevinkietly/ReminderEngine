@@ -1,4 +1,4 @@
-import type { FieldErrors, Rule, RuleRequest, Send } from './types'
+import type { FieldErrors, Item, ItemRequest, Rule, RuleRequest, Send } from './types'
 
 /**
  * Thrown for any non-2xx response. For a 400 ValidationProblem, fieldErrors holds the API's
@@ -53,6 +53,11 @@ export const api = {
 
   createRule: (rule: RuleRequest) =>
     request<Rule>('/api/rules', { method: 'POST', body: JSON.stringify(rule) }),
+
+  listItems: () => request<Item[]>('/api/items'),
+
+  createItem: (item: ItemRequest) =>
+    request<Item>('/api/items', { method: 'POST', body: JSON.stringify(item) }),
 
   listSends: (limit = 100) => request<Send[]>(`/api/sends?limit=${limit}`),
 }
