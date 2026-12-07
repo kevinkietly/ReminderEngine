@@ -15,8 +15,11 @@ namespace ReminderEngine.Api.Tests.Infrastructure;
 /// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
-    public ApiFactory(SqlServerFixture sqlServer)
+    private readonly string _environment;
+
+    public ApiFactory(SqlServerFixture sqlServer, string environment = "Testing")
     {
+        _environment = environment;
         ArgumentNullException.ThrowIfNull(sqlServer);
         ConnectionString = new SqlConnectionStringBuilder(sqlServer.MasterConnectionString)
         {
@@ -41,8 +44,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        // "Testing" so appsettings.Development.json (the localhost database) is never loaded.
-        builder.UseEnvironment("Testing");
+        // "Testing" by default. The in-memory connection string is added last, so it wins even when a
+        // test runs as "Development" and appsettings.Development.json is loaded.
+        builder.UseEnvironment(_environment);
         builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             [$"ConnectionStrings:{DatabaseSetup.ConnectionStringName}"] = ConnectionString,

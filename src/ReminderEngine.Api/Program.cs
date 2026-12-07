@@ -13,8 +13,12 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 var app = builder.Build();
 
-// Unhandled errors and bare status codes (404, 400 for unreadable JSON) come back as ProblemDetails.
-app.UseExceptionHandler();
+// Unhandled errors and bare status codes (such as 404) come back as ProblemDetails. In Development,
+// ASP.NET Core throws for unreadable request bodies, so map that to its 400 instead of a 500.
+app.UseExceptionHandler(new ExceptionHandlerOptions
+{
+    StatusCodeSelector = ex => ex is BadHttpRequestException bad ? bad.StatusCode : StatusCodes.Status500InternalServerError,
+});
 app.UseStatusCodePages();
 
 // Liveness probe used by CI smoke checks and, later, the Azure deployment.

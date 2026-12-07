@@ -1,0 +1,18 @@
+# Local development database. Start it with:  docker compose up -d
+# The password is for this local container only and matches appsettings.Development.json.
+# Never reuse it for a real or shared database.
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: reminderengine-sql
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "LocalDev_Only_123!"
+      MSSQL_PID: "Developer"
+    ports:
+      - "1433:1433"
+    volumes:
+      - reminderengine-sql-data:/var/opt/mssql
+
+volumes:
+  reminderengine-sql-data:

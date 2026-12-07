@@ -1,0 +1,69 @@
+# Try the API from VS Code: open this file and click "Send Request" above each block.
+# (VS Code needs the REST Client extension; Visual Studio and Rider support .http files natively.)
+# Start the database and the API first; see "Run it locally" in the README.
+
+@baseUrl = http://localhost:5203
+
+### Health
+GET {{baseUrl}}/health
+
+### Create a synthetic item with a due date
+# @name createItem
+POST {{baseUrl}}/api/items
+Content-Type: application/json
+
+{
+  "title": "Renew test certificate",
+  "owner": { "name": "Test Owner", "email": "owner@example.com", "phone": "+15555550100" },
+  "dates": { "DueDate": "2027-01-15" }
+}
+
+### List items
+GET {{baseUrl}}/api/items
+
+### Create a rule: email the owner 3 days before DueDate, at 09:00 Vancouver time
+# @name createRule
+POST {{baseUrl}}/api/rules
+Content-Type: application/json
+
+{
+  "name": "Due in 3 days",
+  "condition": { "type": "DaysBeforeDate", "field": "DueDate", "days": 3 },
+  "action": { "channel": "Email", "template": "Reminder: {title} is due soon." },
+  "timeZoneId": "America/Vancouver",
+  "sendAt": "09:00:00"
+}
+
+### List rules
+GET {{baseUrl}}/api/rules
+
+### Get the rule just created
+GET {{baseUrl}}/api/rules/{{createRule.response.body.$.id}}
+
+### Change it to a fixed-date SMS rule
+PUT {{baseUrl}}/api/rules/{{createRule.response.body.$.id}}
+Content-Type: application/json
+
+{
+  "name": "Quarter-end review",
+  "condition": { "type": "OnFixedDate", "date": "2027-03-31" },
+  "action": { "channel": "Sms", "template": "Quarter-end review today." },
+  "timeZoneId": "America/Vancouver"
+}
+
+### Disable it
+POST {{baseUrl}}/api/rules/{{createRule.response.body.$.id}}/disable
+
+### Enable it
+POST {{baseUrl}}/api/rules/{{createRule.response.body.$.id}}/enable
+
+### Invalid rule: returns 400 with an error per field
+POST {{baseUrl}}/api/rules
+Content-Type: application/json
+
+{
+  "name": "Bad rule",
+  "condition": { "type": "DaysBeforeDate", "field": "DueDate", "days": -2 },
+  "action": { "channel": "Pigeon", "template": "Hi" },
+  "timeZoneId": "Mars/Olympus_Mons"
+}
