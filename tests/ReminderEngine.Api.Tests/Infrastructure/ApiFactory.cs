@@ -24,13 +24,23 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 {
     private readonly string _environment;
     private readonly Dictionary<string, string?> _settings;
+    private readonly string? _webRoot;
+    private readonly bool _ownsDatabase;
 
     /// <param name="sqlServer">The shared container.</param>
     /// <param name="environment">ASP.NET Core environment name.</param>
     /// <param name="settings">Extra configuration. The background scheduler is off unless a test turns it on.</param>
-    public ApiFactory(SqlServerFixture sqlServer, string environment = "Testing", IDictionary<string, string?>? settings = null)
+    /// <param name="webRoot">Folder to serve static files from, standing in for the deployed wwwroot.</param>
+    /// <param name="sharedConnectionString">Use another factory's database (a second instance of the app) instead of a new one. It is not deleted on dispose.</param>
+    public ApiFactory(
+        SqlServerFixture sqlServer,
+        string environment = "Testing",
+        IDictionary<string, string?>? settings = null,
+        string? webRoot = null,
+        string? sharedConnectionString = null)
     {
         _environment = environment;
+        _webRoot = webRoot;
         _settings = new Dictionary<string, string?>
         {
             ["Scheduler:Enabled"] = "false",
@@ -41,7 +51,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         }
 
         ArgumentNullException.ThrowIfNull(sqlServer);
-        ConnectionString = new SqlConnectionStringBuilder(sqlServer.MasterConnectionString)
+        _ownsDatabase = sharedConnectionString is null;
+        ConnectionString = sharedConnectionString ?? new SqlConnectionStringBuilder(sqlServer.MasterConnectionString)
         {
             InitialCatalog = $"ReminderEngine_Test_{Guid.NewGuid():N}",
         }.ConnectionString;
@@ -86,6 +97,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         // "Testing" by default. The in-memory connection string is added last, so it wins even when a
         // test runs as "Development" and appsettings.Development.json is loaded.
         builder.UseEnvironment(_environment);
+        if (_webRoot is not null)
+        {
+            builder.UseWebRoot(_webRoot);
+        }
+
         builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>(_settings)
         {
             [$"ConnectionStrings:{DatabaseSetup.ConnectionStringName}"] = ConnectionString,
@@ -101,8 +117,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     public override async ValueTask DisposeAsync()
     {
-        await using (var db = CreateDbContext())
+        if (_ownsDatabase)
         {
+            await using var db = CreateDbContext();
             await db.Database.EnsureDeletedAsync();
         }
 

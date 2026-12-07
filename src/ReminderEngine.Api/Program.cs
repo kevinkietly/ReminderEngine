@@ -17,6 +17,9 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 var app = builder.Build();
 
+// In Azure the app applies its own migrations before serving (see DatabaseSetup). Off by default.
+await app.MigrateIfConfiguredAsync();
+
 // Unhandled errors and bare status codes (such as 404) come back as ProblemDetails. In Development,
 // ASP.NET Core throws for unreadable request bodies, so map that to its 400 instead of a 500.
 app.UseExceptionHandler(new ExceptionHandlerOptions
@@ -32,6 +35,14 @@ app.MapRuleEndpoints();
 app.MapItemEndpoints();
 app.MapSendEndpoints();
 app.MapAuditEndpoints();
+
+// The production build of the React UI (web/dist) is copied into wwwroot by the deploy workflow, so the
+// API and UI share one origin and need no CORS. Page routes such as /rules/new fall back to index.html for
+// React Router. Unknown /api paths stay a JSON 404 rather than getting the HTML page; this more specific
+// fallback wins over the catch-all one. Locally there is no wwwroot and the UI runs on the Vite dev server.
+app.UseStaticFiles();
+app.MapFallback("/api/{**path}", () => Results.NotFound());
+app.MapFallbackToFile("index.html");
 
 app.Run();
 
