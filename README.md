@@ -6,7 +6,7 @@ A rules-driven reminder service. Users write rules like **"when an item is due i
 
 Built with ASP.NET Core, EF Core, React + TypeScript, xUnit and GitHub Actions, deployed to Azure.
 
-> **Status:** milestone 3 of 6 (REST API with EF Core on SQL Server). See [Roadmap](#roadmap).
+> **Status:** milestone 4 of 6 (idempotent scheduler, dry run, audit log, email and SMS notifiers). See [Roadmap](#roadmap).
 
 ## Why this project
 
@@ -28,7 +28,9 @@ More detail, including the open questions, is in the [specification](docs/SPEC.m
 src/
   ReminderEngine.Core/        Rule model (Model/) and evaluator (Evaluation/), pure, no I/O
   ReminderEngine.Api/         ASP.NET Core minimal API
-    Endpoints/                /api/rules and /api/items
+    Endpoints/                /api/rules, /api/items, /api/sends and /api/audit
+    Scheduling/               Background worker and one scheduler run (claim, send, retry)
+    Notifications/            INotifier and its log, SMTP (MailKit) and Twilio implementations
     Validation/               Request checks that produce 400 ValidationProblem responses
     Contracts/                Request and response shapes (JSON)
     Data/                     EF Core DbContext, entities and Migrations/
@@ -38,7 +40,7 @@ tests/
   ReminderEngine.Api.Tests/   Validator unit tests and API integration tests on real SQL Server
 docs/
   SPEC.md                     Specification and design decisions
-docker-compose.yml            Local SQL Server for development
+docker-compose.yml            Local SQL Server and Mailpit (fake inbox) for development
 .github/workflows/ci.yml      Build and test on every push and pull request
 ```
 
@@ -46,13 +48,13 @@ docker-compose.yml            Local SQL Server for development
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker Desktop](https://www.docker.com/products/docker-desktop/) (running). The commands are the same in a terminal on Windows, macOS or Linux; in VS Code use **Terminal > New Terminal** at the repository root.
 
-1. **Start SQL Server** in Docker. It listens on `localhost,1433`, and its data survives restarts in a Docker volume.
+1. **Start SQL Server and Mailpit** in Docker. SQL Server listens on `localhost,1433`, and its data survives restarts in a Docker volume. [Mailpit](https://mailpit.axllent.org/) is a fake inbox: in Development the API sends its email there, and you read it at <http://localhost:8025>. Nothing leaves your machine.
 
    ```bash
    docker compose up -d
    ```
 
-   The first start takes about 20 seconds. You can connect from SSMS or Azure Data Studio with server `localhost,1433`, login `sa`, password `LocalDev_Only_123!` and "Trust server certificate" ticked. That password is for this local container only.
+   The first start takes about 20 seconds (longer on an Apple Silicon Mac, where SQL Server runs under Rosetta). You can connect from SSMS or Azure Data Studio with server `localhost,1433`, login `sa`, password `LocalDev_Only_123!` and "Trust server certificate" ticked. That password is for this local container only.
 
 2. **Create the database** by applying the EF Core migrations (the `dotnet-ef` tool version is pinned in `dotnet-tools.json`):
 
@@ -67,19 +69,40 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download) and [Docker De
    dotnet run --project src/ReminderEngine.Api --launch-profile http
    ```
 
-   Or press **F5** in VS Code with C# Dev Kit and pick `ReminderEngine.Api` when asked. It listens on <http://localhost:5203>; check <http://localhost:5203/health>.
+   Or press **F5** in VS Code with C# Dev Kit and pick `ReminderEngine.Api` when asked. It listens on <http://localhost:5203>; check <http://localhost:5203/health>. The background scheduler starts with it and runs once a minute; the terminal shows a line each time a run sends something.
 
 4. **Try the endpoints.** Open `src/ReminderEngine.Api/ReminderEngine.Api.http` and click **Send Request** above each block (VS Code needs the REST Client extension). Or use Postman or curl with the same requests.
 
-5. **Run the tests**:
+5. **Watch the scheduler send a reminder.** In the `.http` file, scroll to "Scheduler demo" and send the two requests there: a rule that fires on an item's due date, and an item due today. Within a minute:
+
+   - the email appears in Mailpit at <http://localhost:8025>;
+   - `GET /api/sends` lists it with status `Sent` (this is the "sent messages" log the React page will show in milestone 5);
+   - `GET /api/audit` shows the decisions: `SendClaimed`, `SendSucceeded`, `RunCompleted`.
+
+   Restart the API (stop it with **Ctrl+C**, run it again) and check `/api/sends`: still one row, and no second email. That's the idempotency described [below](#scheduler-and-idempotency-milestone-4).
+
+   **Dry run:** start the API with `-- --Scheduler:DryRun=true` on the end of the `dotnet run` command. Due reminders are recorded with status `DryRun` and nothing is sent.
+
+6. **Run the tests**:
 
    ```bash
    dotnet test
    ```
 
-   Docker must be running: the integration tests start their own throwaway SQL Server container and don't touch your local database. In VS Code the **Testing** panel (flask icon) runs and debugs single tests.
+   Docker must be running: the integration tests start their own throwaway SQL Server and Mailpit containers and don't touch your local database. In VS Code the **Testing** panel (flask icon) runs and debugs single tests.
 
-To stop the database, run `docker compose down`. Add `-v` to delete its data as well.
+To stop the database and Mailpit, run `docker compose down`. Add `-v` to delete the data as well.
+
+**Sending real SMS with a Twilio trial account (optional).** SMS only goes to the log unless you turn Twilio on. Keep the credentials in user secrets, which live in your user profile and are never committed:
+
+```bash
+dotnet user-secrets --project src/ReminderEngine.Api set "Notifications:Sms" "Twilio"
+dotnet user-secrets --project src/ReminderEngine.Api set "Notifications:Twilio:AccountSid" "<your Account SID>"
+dotnet user-secrets --project src/ReminderEngine.Api set "Notifications:Twilio:AuthToken" "<your Auth Token>"
+dotnet user-secrets --project src/ReminderEngine.Api set "Notifications:Twilio:FromNumber" "<your Twilio number, like +15555550199>"
+```
+
+A trial account can only text numbers you have verified in the Twilio console; anything else comes back as Twilio error 21608 and the send is marked `Failed`. To go back to the log, run `dotnet user-secrets --project src/ReminderEngine.Api remove "Notifications:Sms"`.
 
 **Using LocalDB or another SQL Server instead of Docker (Windows):** skip step 1, put the connection string in [user secrets](https://learn.microsoft.com/aspnet/core/security/app-secrets) (stored in your user profile, never committed), then run steps 2 and 3. Both the app and `dotnet ef` read it.
 
@@ -94,7 +117,7 @@ dotnet user-secrets --project src/ReminderEngine.Api set "ConnectionStrings:Remi
 - [x] 1. Spec, repo, README skeleton, CI
 - [x] 2. Rules core: model and pure evaluator, edge-case tests (date offsets, duplicate firing)
 - [x] 3. ASP.NET Core API with EF Core, validation, integration tests
-- [ ] 4. Idempotent scheduler, dry-run mode, audit log, notifier interface, sent-messages log
+- [x] 4. Idempotent scheduler, dry-run mode, audit log, notifier interface, sent-messages log
 - [ ] 5. Minimal React UI: rule list, create form, send log
 - [ ] 6. Azure deployment, demo GIF, README polish
 
@@ -210,6 +233,110 @@ Rules                                      Items
 The validators also have plain unit tests that run without a database, and a test fails if the EF model has changed without a migration.
 
 **Not in this milestone:** the send log endpoint (`/api/sends`), deleting rules or items, paging, authentication and optimistic concurrency on `PUT`. The scheduler, notifiers and audit log come in milestone 4.
+
+### Scheduler and idempotency (milestone 4)
+
+**The problem.** The scheduler wakes up every minute and asks the evaluator "what's due?". The evaluator happily answers the same question the same way every minute for 24 hours (the catch-up window), and the app can restart, a run can overlap the next, or two copies of the app can run side by side (for example during a deployment, or with two App Service instances). Without care, every one of those sends the reminder again. *Idempotent* means doing it twice has the same effect as doing it once: here, however many runs or workers see a reminder, the owner gets one message.
+
+**The approach: claim before you send.** Every reminder has a natural key, `(RuleId, ItemId, FireDate)`, and the `Sends` table has a unique index on it (`UX_Sends_Occurrence`). A run handles each due reminder like this:
+
+```
+1. INSERT a row into Sends with Status = Claimed       ← the claim
+     duplicate-key error?  → someone else owns it: audit DuplicateSkipped, move on
+2. Call the notifier (email or SMS)
+3. UPDATE the row: Sent, WillRetry or Failed            ← the outcome
+```
+
+The database is the referee. Two workers can race to the same reminder, but SQL Server only lets one `INSERT` for a key succeed, so exactly one of them goes on to send. No locks are held while talking to the email or SMS provider, there's no leader election, and a restarted worker needs no memory: the table *is* the memory. The claim row and its audit entry are written in one transaction.
+
+Before claiming, a run also reads the keys already in `Sends` and passes them to the evaluator, so it doesn't attempt thousands of doomed inserts every minute. That's an optimisation only: the read can be stale by the time it's used, and the unique index is what makes it correct.
+
+**Retries use the same idea in a different form.** A transient failure (timeout, SMTP 4xx, Twilio 429 or 5xx) sets the row to `WillRetry`. Next run, a worker claims the retry with a conditional update, a compare-and-swap:
+
+```sql
+UPDATE Sends SET Status = 'Claimed', Attempts = Attempts + 1, ClaimedBy = @me
+WHERE Id = @id AND Status = 'WillRetry' AND Attempts = @attemptsISaw
+```
+
+"1 row affected" means this worker won; "0 rows" means another worker got there first. After `MaxAttempts` (3 by default) or on a permanent error (bad address, unverified trial number) the row becomes `Failed` and stays that way.
+
+**The trade-off: at most once, not at least once.** If the process dies between step 1 and step 3, the row stays `Claimed` and nobody resends it, because nobody can tell whether the message went out. The alternative (resend anything stuck in `Claimed` after a timeout) risks a duplicate SMS. For reminders, one visible gap in the send log is better than a double message, so this design picks at-most-once and makes the gap visible. *Exactly once* end to end would need the provider to de-duplicate on a key we send. Plain SMTP has no such thing, so the design doesn't count on it.
+
+**Alternatives considered.**
+
+| Option | Why not (here) |
+|---|---|
+| Check, then send (`SELECT` "already sent?" then send) | Two workers can both check before either writes. This is the race the claim closes. |
+| An in-memory set of sent keys | Lost on restart, and not shared between instances. |
+| A distributed lock or a single "leader" worker | More moving parts (lock expiry, a lock service) to protect something one unique index already protects. |
+| Row locks (`SELECT ... WITH (UPDLOCK, READPAST)`) to pick work from a queue table | A good fit for a job queue at scale; for a key that's unique by nature, the insert itself is a simpler lock. |
+| A message queue with de-duplication | Worth it at large scale (see milestone 6), overkill for one database. |
+
+**How the tests prove it** (`tests/ReminderEngine.Api.Tests/Scheduling/`), all against real SQL Server:
+
+- `UniqueIndex_RejectsASecondRowForTheSameOccurrence`: the database guarantee on its own, with two `DbContext`s.
+- `Race_WorkerWithStaleView_LosesTheInsertAndSkips`: makes the race happen on purpose. An EF Core interceptor pauses worker B just before its `INSERT`, worker A runs a full cycle and sends, then B continues with its stale view. B hits the unique index, skips, and the message count is one.
+- `RetryRace_OnlyOneWorkerWinsTheConditionalUpdate`: the same trick for the retry `UPDATE`.
+- `FiveConcurrentWorkers_SendEachOfTwentyRemindersExactlyOnce`: five workers, three rounds, 20 items: 20 messages.
+- `Restart_NewWorkerInstance_DoesNotResend`, `RunningAgain_...`, and a run every ten minutes for two days that sends exactly once.
+- Retry, max-attempts, permanent-failure, dry-run and no-address cases in `DryRunAndRetryTests` and `IdempotencyTests`.
+
+**Tables added.**
+
+```
+Sends  (the send log and the idempotency record)        AuditEntries  (append-only)
+  Id                uniqueidentifier  PK                   Id        bigint identity  PK
+  RuleId, ItemId    uniqueidentifier  FK, ┐ unique         AtUtc     datetimeoffset   indexed
+  FireDate          date                  ┘ UX_Sends_      Event     varchar(40)      SendClaimed, SendSucceeded, ...
+  DueAtUtc          datetimeoffset          Occurrence     RuleId, ItemId, SendId     null
+  Channel           varchar(10)                            WorkerId  nvarchar(100)    null for API actions
+  Recipient         nvarchar(254)     null                 Details   nvarchar(1000)
+  Subject, Body     nvarchar          rendered message
+  Status            varchar(20)       CHECK: Claimed, Sent, WillRetry, Failed, DryRun, NoAddress
+  Attempts          int
+  ClaimedBy         nvarchar(100)     which worker
+  LastError         nvarchar(1000)    null
+  ProviderMessageId varchar(100)      null (Twilio SID, email Message-ID)
+  CreatedUtc, UpdatedUtc, SentUtc
+```
+
+**Dry run.** With `Scheduler:DryRun = true` a run evaluates and claims as usual but writes `DryRun` rows instead of calling a notifier, and skips retries. Dry-run rows hold the key, so turning dry run off later doesn't suddenly send reminders that were "dry-sent" earlier; only reminders that become due afterwards go out. That's deliberate: switching modes never produces a burst of old messages.
+
+**Audit log.** `AuditEntries` records every scheduler decision (claimed, sent, will retry, retry claimed, failed, duplicate skipped, dry run, no address), a run summary, and rule enable/disable from the API. Runs that find nothing to do write nothing, so a quiet system doesn't log 1,440 rows a day. `GET /api/audit` reads it, newest first.
+
+**No address.** If a rule texts an owner who has no phone number, the evaluator reports it and the run records a `NoAddress` row. That claims the key too, so the gap shows up once in the send log instead of silently, or once a minute.
+
+**Notifiers.** One interface, picked per channel from configuration:
+
+```csharp
+public interface INotifier
+{
+    Channel Channel { get; }
+    Task<SendResult> SendAsync(Notification message, CancellationToken cancellationToken);
+}
+```
+
+| Channel | Default | Real option | Notes |
+|---|---|---|---|
+| Email | `LogNotifier` (Development: SMTP to Mailpit) | `SmtpEmailNotifier` (MailKit) | SMTP 4xx = transient, 5xx = permanent |
+| SMS | `LogNotifier` | `TwilioSmsNotifier` | Plain `HttpClient` to Twilio's REST API, no SDK, so tests can check the exact request |
+
+`SendResult` says whether a failure is transient, which is what drives retries. A notifier that throws is treated as transient. Real providers are only registered when configured, and their settings are validated at startup, so a missing Twilio token fails fast instead of on the first reminder. Credentials go in user secrets or environment variables, never in `appsettings*.json`.
+
+**Templates.** Messages fill `{title}`, `{owner}` and `{fireDate}` (case-insensitive); unknown placeholders are left as written, so a typo shows in the message rather than failing the send.
+
+**The worker.** `SchedulerService` is a `BackgroundService` with a `PeriodicTimer`: one run at startup, then every `Scheduler:Interval` (1 minute). Each run gets its own DI scope and `DbContext`. A failed run is logged and audited, and the next tick tries again. Tests switch the timer off and call `ReminderScheduler.RunOnceAsync()` directly with a fake clock, so they control time and can run several "workers" side by side.
+
+| Setting | Default | |
+|---|---|---|
+| `Scheduler:Enabled` | `true` | Turn the background worker off |
+| `Scheduler:Interval` | `00:01:00` | Time between runs |
+| `Scheduler:DryRun` | `false` | Record, don't send |
+| `Scheduler:CatchUpWindow` | `1.00:00:00` | How late a missed reminder (or retry) may still go out |
+| `Scheduler:MaxAttempts` | `3` | Delivery attempts per reminder |
+| `Notifications:Email` / `Sms` | `Log` | `Smtp` / `Twilio` for real delivery |
+
+**Not in this milestone:** the React send-log page (milestone 5), resending rows stuck in `Claimed` (by design, above), backoff between retries (a retry waits for the next run), paging beyond `limit`, and authentication.
 
 ## How I'd scale this
 
