@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
 import { api } from '../api/client'
 import { useApi } from '../api/useApi'
-import { describeCondition, formatTime } from '../format'
+import { describeCondition, formatChannel, formatTime } from '../format'
 import { ErrorBox } from './ErrorBox'
 
 export function RulesPage() {
@@ -47,7 +47,7 @@ export function RulesPage() {
                   <div className="muted small">{rule.action.template}</div>
                 </td>
                 <td>{describeCondition(rule.condition)}</td>
-                <td>{rule.action.channel}</td>
+                <td>{formatChannel(rule.action.channel)}</td>
                 <td>
                   {formatTime(rule.sendAt)}
                   <div className="muted small">{rule.timeZoneId}</div>

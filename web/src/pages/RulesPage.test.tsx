@@ -34,7 +34,7 @@ describe('RulesPage', () => {
 
     const second = screen.getByText('Quarter-end review').closest('tr')!
     expect(within(second).getByText('on 2027-03-31')).toBeInTheDocument()
-    expect(within(second).getByText('Sms')).toBeInTheDocument()
+    expect(within(second).getByText('SMS')).toBeInTheDocument()
     expect(within(second).getByText('Disabled')).toBeInTheDocument()
   })
 

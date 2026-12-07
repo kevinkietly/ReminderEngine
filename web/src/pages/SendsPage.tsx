@@ -1,7 +1,7 @@
 import { api } from '../api/client'
 import type { SendStatus } from '../api/types'
 import { useApi } from '../api/useApi'
-import { formatInstant } from '../format'
+import { formatChannel, formatInstant } from '../format'
 import { ErrorBox } from './ErrorBox'
 
 // Every status the API can return, with the badge colour and the words shown for it.
@@ -62,8 +62,8 @@ export function SendsPage() {
                 <td>{send.itemTitle}</td>
                 <td>{send.ruleName}</td>
                 <td>
-                  {send.recipient ?? <span className="muted">none</span>}
-                  <div className="muted small">{send.channel}</div>
+                  {send.recipient ?? <span className="muted">not on file</span>}
+                  <div className="muted small">{formatChannel(send.channel)}</div>
                 </td>
                 <td>
                   <div>{send.subject}</div>
