@@ -11,7 +11,8 @@
 #      to this one web app and nothing else;
 #   4. the GitHub "production" environment and the repository variables the deploy job reads.
 #
-# Needs: Azure CLI (brew install azure-cli). Optional: go-sqlcmd (brew install sqlcmd) for step 2 and the
+# Needs: a pay-as-you-go subscription (free trials have no App Service quota, even for F1).
+# Azure CLI (brew install azure-cli). Optional: go-sqlcmd (brew install sqlcmd) for step 2 and the
 # GitHub CLI (brew install gh, then gh auth login) for step 4; without them the script prints what to do by hand.
 #
 # To remove everything later:  az group delete -n "$RESOURCE_GROUP"  and  az ad app delete --id <client id>

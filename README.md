@@ -449,7 +449,7 @@ On F1, the app sleeps when nobody visits, and the scheduler sleeps with it. The 
 
 **The pipeline.** The `deploy` job in `.github/workflows/ci.yml` runs on pushes to `main` once the tests, the web checks and the infrastructure check have passed. It's skipped until the Azure variables exist, so CI was green before Azure was. A newer push can't cancel a deploy halfway through, while on other branches it still cancels the older run. After deploying, it checks `/health` (the app started), `/api/rules` (the managed identity reached SQL and the migrations ran) and `/` (the UI is served). It retries for a few minutes, because the first request may have to wake both the app and the database. A separate `infra` job compiles and lints `infra/main.bicep` on every pull request, without signing in to Azure.
 
-**Setting it up yourself.** You need an Azure subscription and the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) (`brew install azure-cli`), plus optionally [go-sqlcmd](https://learn.microsoft.com/sql/tools/sqlcmd/go-sqlcmd-utility) and the [GitHub CLI](https://cli.github.com/) to skip two manual steps.
+**Setting it up yourself.** You need a pay-as-you-go Azure subscription (a free-trial subscription has an App Service quota of zero, even for F1, and can't request more; upgrading keeps the trial credit, and this setup still costs $0) and the [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) (`brew install azure-cli`), plus optionally [go-sqlcmd](https://learn.microsoft.com/sql/tools/sqlcmd/go-sqlcmd-utility) and the [GitHub CLI](https://cli.github.com/) to skip two manual steps.
 
 ```bash
 az login
