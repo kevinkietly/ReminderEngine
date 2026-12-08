@@ -89,20 +89,32 @@ fi
 SP_OBJECT_ID="$(az ad sp show --id "$CLIENT_ID" --query id -o tsv 2>/dev/null || az ad sp create --id "$CLIENT_ID" --query id -o tsv)"
 
 # Trust GitHub's tokens only for jobs in this repository that run in the "production" environment.
-SUBJECT="repo:$GITHUB_REPO:environment:$GITHUB_ENVIRONMENT"
-if [ -z "$(az ad app federated-credential list --id "$CLIENT_ID" --query "[?subject=='$SUBJECT'].name" -o tsv)" ]; then
-  az ad app federated-credential create --id "$CLIENT_ID" --parameters "{
-    \"name\": \"github-$GITHUB_ENVIRONMENT\",
-    \"issuer\": \"https://token.actions.githubusercontent.com\",
-    \"subject\": \"$SUBJECT\",
-    \"audiences\": [\"api://AzureADTokenExchange\"]
-  }" -o none
+# GitHub puts the repository in the token's subject either by name (repo:owner/name:...) or, for newer
+# repositories, by name and immutable id (repo:owner@<owner id>/name@<repo id>:...), so a renamed or
+# re-created repository can't inherit the trust. Register both forms; only the matching one is ever used.
+SUBJECTS="repo:$GITHUB_REPO:environment:$GITHUB_ENVIRONMENT"
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  OWNER_ID="$(gh api "repos/$GITHUB_REPO" --jq .owner.id)"
+  REPO_ID="$(gh api "repos/$GITHUB_REPO" --jq .id)"
+  SUBJECTS="$SUBJECTS repo:${GITHUB_REPO%%/*}@$OWNER_ID/${GITHUB_REPO#*/}@$REPO_ID:environment:$GITHUB_ENVIRONMENT"
 fi
+n=0
+for SUBJECT in $SUBJECTS; do
+  n=$((n + 1))
+  if [ -z "$(az ad app federated-credential list --id "$CLIENT_ID" --query "[?subject=='$SUBJECT'].name" -o tsv)" ]; then
+    az ad app federated-credential create --id "$CLIENT_ID" --parameters "{
+      \"name\": \"github-$GITHUB_ENVIRONMENT-$n\",
+      \"issuer\": \"https://token.actions.githubusercontent.com\",
+      \"subject\": \"$SUBJECT\",
+      \"audiences\": [\"api://AzureADTokenExchange\"]
+    }" -o none
+  fi
+done
 
 # Least privilege: deploy to this one web app, nothing else in the subscription.
 az role assignment create --assignee-object-id "$SP_OBJECT_ID" --assignee-principal-type ServicePrincipal \
   --role "Website Contributor" --scope "$WEBAPP_ID" -o none
-echo "GitHub Actions signs in as $DEPLOY_APP_NAME ($CLIENT_ID), trusted for $SUBJECT"
+echo "GitHub Actions signs in as $DEPLOY_APP_NAME ($CLIENT_ID), trusted for: $SUBJECTS"
 
 step "4/4 GitHub environment and variables"
 # These are identifiers, not secrets: the federated credential above is what grants access.
