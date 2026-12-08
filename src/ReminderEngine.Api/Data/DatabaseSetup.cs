@@ -22,4 +22,24 @@ public static class DatabaseSetup
                 sql => sql.EnableRetryOnFailure()));
         return services;
     }
+
+    /// <summary>Configuration key that makes the app apply pending migrations before it starts serving.</summary>
+    public const string MigrateOnStartupKey = "Database:MigrateOnStartup";
+
+    /// <summary>
+    /// Applies pending EF Core migrations when <c>Database:MigrateOnStartup</c> is true (the Azure deployment
+    /// sets it; local development keeps using <c>dotnet ef database update</c>). Since EF Core 9, Migrate takes
+    /// a database-wide lock, so two instances starting together can't both apply the same migration.
+    /// </summary>
+    public static async Task MigrateIfConfiguredAsync(this WebApplication app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        if (!app.Configuration.GetValue<bool>(MigrateOnStartupKey))
+        {
+            return;
+        }
+
+        await using var scope = app.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ReminderDbContext>().Database.MigrateAsync();
+    }
 }

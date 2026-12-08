@@ -115,7 +115,7 @@ As built in milestone 3: items also have `GET /api/items/{id}`; unknown ids retu
 | Tests | xUnit; integration tests with `WebApplicationFactory` and Testcontainers (SQL Server in Docker) |
 | Front end | React + TypeScript (Vite) |
 | CI | GitHub Actions: restore, build, test on every push and pull request |
-| Hosting | Azure App Service plus a managed database (milestone 6) |
+| Hosting | Azure App Service (Linux, F1) serving the API, scheduler and UI, plus Azure SQL Database (serverless free offer); Bicep in `infra/`, deployed from GitHub Actions with OIDC (milestone 6) |
 
 ## 8. Milestones
 
@@ -141,6 +141,6 @@ EF Core keeps the choice mostly isolated to one provider package and the migrati
 
 ### 9.2 Other
 
-- Email provider for the demo: **decided (milestone 4)**, SMTP via MailKit; locally to a Mailpit container. A hosted provider for the Azure demo is chosen in milestone 6.
+- Email provider for the demo: **decided (milestone 4)**, SMTP via MailKit; locally to a Mailpit container. The public Azure demo uses the log notifier (decided in milestone 6): it has no sign-in, so real email would make it an open relay.
 - Scheduler interval: **decided**, every minute, configurable (`Scheduler:Interval`).
 - Catch-up window after downtime: **decided**, 24 hours, configurable (`Scheduler:CatchUpWindow`).
