@@ -20,6 +20,8 @@ set -euo pipefail
 
 RESOURCE_GROUP="${RESOURCE_GROUP:-rg-reminderengine}"
 LOCATION="${LOCATION:-canadacentral}"
+# Some regions stop accepting new SQL servers for new subscriptions; set SQL_LOCATION (e.g. westus2) if so.
+SQL_LOCATION="${SQL_LOCATION:-$LOCATION}"
 GITHUB_REPO="${GITHUB_REPO:-kevinkietly/ReminderEngine}"
 DEPLOY_APP_NAME="${DEPLOY_APP_NAME:-reminderengine-github-deploy}"
 GITHUB_ENVIRONMENT="production"
@@ -44,7 +46,7 @@ az group create -n "$RESOURCE_GROUP" -l "$LOCATION" -o none
 az deployment group create \
   -g "$RESOURCE_GROUP" -n reminderengine \
   -f infra/main.bicep \
-  -p sqlAdminLogin="$ADMIN_LOGIN" sqlAdminObjectId="$ADMIN_OBJECT_ID" \
+  -p sqlAdminLogin="$ADMIN_LOGIN" sqlAdminObjectId="$ADMIN_OBJECT_ID" sqlLocation="$SQL_LOCATION" \
   -o none
 out() { az deployment group show -g "$RESOURCE_GROUP" -n reminderengine --query "properties.outputs.$1.value" -o tsv; }
 WEBAPP_NAME="$(out appName)"

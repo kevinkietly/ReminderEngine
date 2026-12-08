@@ -10,6 +10,9 @@
 @description('Azure region for every resource. Defaults to the resource group\'s region.')
 param location string = resourceGroup().location
 
+@description('Region for the SQL server and database. Defaults to location; set it when that region isn\'t accepting new SQL servers (RegionDoesNotAllowProvisioning). The app reaching a database in a nearby region is fine for a demo.')
+param sqlLocation string = location
+
 @description('Web app name, which becomes <name>.azurewebsites.net. Must be globally unique.')
 param appName string = 'reminderengine-${uniqueString(resourceGroup().id)}'
 
@@ -48,7 +51,7 @@ resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
 
 resource sqlServer 'Microsoft.Sql/servers@2023-08-01' = {
   name: sqlServerName
-  location: location
+  location: sqlLocation
   properties: {
     minimalTlsVersion: '1.2'
     publicNetworkAccess: 'Enabled'
@@ -79,7 +82,7 @@ resource allowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01' = {
 resource database 'Microsoft.Sql/servers/databases@2025-01-01' = {
   parent: sqlServer
   name: databaseName
-  location: location
+  location: sqlLocation
   sku: {
     name: 'GP_S_Gen5_2'
     tier: 'GeneralPurpose'
