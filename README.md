@@ -6,7 +6,7 @@ A rules-driven reminder service. Users write rules like **"when an item is due i
 
 Built with ASP.NET Core, EF Core, React + TypeScript, xUnit and GitHub Actions, deployed to Azure.
 
-> **Status:** all six milestones done. **Live demo:** _link added after the first deployment_ (the free tier sleeps when idle, so the first page can take up to a minute; see [Deploying to Azure](#deploying-to-azure-milestone-6)).
+> **Status:** all six milestones done. **Live demo:** <https://reminderengine-z5gp73vx6xnr6.azurewebsites.net> (the free tier sleeps when idle, so the first page can take up to a minute; see [Deploying to Azure](#deploying-to-azure-milestone-6)).
 
 ![Demo: create a "Due today" rule and an item due today, then watch the scheduler send the reminder](docs/images/demo.gif)
 
