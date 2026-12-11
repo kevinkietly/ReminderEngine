@@ -329,7 +329,6 @@ public sealed partial class ReminderScheduler(
             send.LastError = null;
             auditEvent = AuditEvent.SendSucceeded;
             details = $"Sent {send.Channel} to {send.Recipient} on attempt {send.Attempts}.";
-            summary.Sent++;
         }
         else if (result.IsTransient && send.Attempts < _options.MaxAttempts)
         {
@@ -337,7 +336,6 @@ public sealed partial class ReminderScheduler(
             send.LastError = Truncate(result.Error ?? "Unknown error", ReminderDbContext.ErrorMaxLength);
             auditEvent = AuditEvent.SendWillRetry;
             details = $"Attempt {send.Attempts} of {_options.MaxAttempts} failed; will retry. {send.LastError}";
-            summary.WillRetry++;
         }
         else
         {
@@ -345,18 +343,47 @@ public sealed partial class ReminderScheduler(
             send.LastError = Truncate(result.Error ?? "Unknown error", ReminderDbContext.ErrorMaxLength);
             auditEvent = AuditEvent.SendFailed;
             details = $"Failed on attempt {send.Attempts}. {send.LastError}";
-            summary.Failed++;
         }
-
-        db.AuditEntries.Add(NewAudit(auditEvent, details, send.RuleId, send.ItemId, send.Id));
 
         // TODO(Kevin, step 3): fence this write. If this worker's lease ran out and another worker has
         // reclaimed the row (its Attempts moved on), this result is stale: don't overwrite the row; audit
         // StaleResultIgnored and count RunSummary.StaleResults instead.
+        var saved = await db.Sends.
+            Where(s => s.Id == send.Id && s.Status == SendStatus.Claimed && s.Attempts == send.Attempts).
+            ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(s => s.Status, SendStatus.Sent)
+                    .SetProperty(s => s.SentUtc, now)
+                    .SetProperty(s => s.ProviderMessageId, result.ProviderMessageId)
+                    .SetProperty(s => s.LastError, send.LastError)
+                    .SetProperty(s => s.UpdatedUtc, now),
+                ct);
 
-        // The message may already be out, so record the outcome even if shutdown has begun.
-        await db.SaveChangesAsync(CancellationToken.None);
-        db.ChangeTracker.Clear();
+        db.ChangeTracker.Clear();               
+
+        if (saved == 0)
+        {
+            // Don't increment summary.Sent/Succeeded/Failed, because the result is stale and therefore ignored.
+            summary.StaleResults++;
+            await AppendAuditAsync(AuditEvent.StaleResultIgnored, "Another worker reclaimed the send; this result is stale and was ignored.", send.RuleId, send.ItemId, send.Id, ct);
+            return;
+        }
+        else
+        {
+            switch (send.Status)
+            {
+                case SendStatus.Sent:
+                    summary.Sent++;
+                    break;
+                case SendStatus.WillRetry:
+                    summary.WillRetry++;
+                    break;
+                case SendStatus.Failed:
+                    summary.Failed++;
+                    break;
+            }
+            db.AuditEntries.Add(NewAudit(auditEvent, details, send.RuleId, send.ItemId, send.Id)); 
+        }
     }
 
     private async Task AppendAuditAsync(
