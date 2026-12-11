@@ -248,32 +248,32 @@ public sealed partial class ReminderScheduler(
             var now = clock.GetUtcNow();
             var workerId = _options.WorkerId;
             string? reason = candidate switch
-                {
-                    { RuleExists: false } => "the rule was deleted",
-                    { ItemExists: false } => "the item was deleted",
-                    _ when candidate.Attempts >= max => $"all {max} attempts used",
-                    _ when candidate.DueAtUtc <= windowStart => "too late to send",
-                    _ => null,
-                };
+            {
+                { RuleExists: false } => "the rule was deleted",
+                { ItemExists: false } => "the item was deleted",
+                _ when candidate.Attempts >= max => $"all {max} attempts used",
+                _ when candidate.DueAtUtc <= windowStart => "too late to send",
+                _ => null,
+            };
 
-                if (reason is not null)
+            if (reason is not null)
+            {
+                var abandoned = await db.Sends
+                    .Where(s => s.Id == candidate.Id && s.Status == SendStatus.Claimed && s.Attempts == candidate.Attempts)
+                    .ExecuteUpdateAsync(
+                        set => set
+                            .SetProperty(s => s.Status, SendStatus.Failed)
+                            .SetProperty(s => s.LastError, $"Outcome unknown: {reason}.")
+                            .SetProperty(s => s.UpdatedUtc, now),
+                        ct);
+
+                if (abandoned == 1)
                 {
-                    var abandoned = await db.Sends
-                        .Where(s => s.Id == candidate.Id && s.Status == SendStatus.Claimed && s.Attempts == candidate.Attempts)
-                        .ExecuteUpdateAsync(
-                            set => set
-                                .SetProperty(s => s.Status, SendStatus.Failed)
-                                .SetProperty(s => s.LastError, $"Outcome unknown: {reason}.")
-                                .SetProperty(s => s.UpdatedUtc, now),
-                            ct);
-                
-                    if (abandoned == 1)
-                    {
-                        summary.Abandoned++;
-                        await AppendAuditAsync(AuditEvent.ClaimAbandoned, $"Abandoned because {reason}.", sendId: candidate.Id, cancellationToken: ct);
-                    }
-                    continue;
+                    summary.Abandoned++;
+                    await AppendAuditAsync(AuditEvent.ClaimAbandoned, $"Abandoned because {reason}.", sendId: candidate.Id, cancellationToken: ct);
                 }
+                continue;
+            }
             var reclaimed = await db.Sends
                 .Where(s => s.Id == candidate.Id && s.Status == SendStatus.Claimed && s.Attempts == candidate.Attempts)
                 .ExecuteUpdateAsync(
