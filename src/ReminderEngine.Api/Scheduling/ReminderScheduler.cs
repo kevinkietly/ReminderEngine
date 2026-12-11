@@ -113,7 +113,7 @@ public sealed partial class ReminderScheduler(
             Attempts = _options.DryRun ? 0 : 1,
             ClaimedBy = _options.WorkerId,
             // TODO(Kevin, step 1): give a real (not dry-run) claim a lease that ends ClaimLease from now.
-            LeaseExpiresUtc = now + _options.ClaimLease,
+            LeaseExpiresUtc = _options.DryRun ? null : now + _options.ClaimLease,
             CreatedUtc = now,
             UpdatedUtc = now,
         };
