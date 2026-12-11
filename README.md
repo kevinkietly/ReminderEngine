@@ -20,7 +20,7 @@ Scheduled notifications look simple and are easy to get wrong: reminders fire tw
 
 - **Rules are data.** A rule is a condition (for example, *N days before a date field*) plus an action (send a templated message on a channel). See [docs/SPEC.md](docs/SPEC.md).
 - **Pure evaluator.** `Evaluate(rules, items, now)` has no I/O and no hidden clock, so edge cases are plain unit tests.
-- **Idempotent scheduler.** Every reminder has a key `(rule, item, fire date)` backed by a unique index; the row is written before sending, so duplicates are impossible even with two workers.
+- **Idempotent scheduler.** Every reminder has a key `(rule, item, fire date)` backed by a unique index; the row is written before sending, so two workers can't both send it. A claim is a lease, so a send interrupted by a crash is recovered and sent again (at least once, bounded).
 - **Dry-run and audit log.** Evaluate without sending, and see every decision afterwards.
 - **Pluggable notifiers.** Email and Twilio SMS sit behind one `INotifier` interface; tests use a fake.
 
@@ -302,7 +302,7 @@ WHERE Id = @id AND Status = 'WillRetry' AND Attempts = @attemptsISaw
 
 "1 row affected" means this worker won; "0 rows" means another worker got there first. After `MaxAttempts` (3 by default) or on a permanent error (bad address, unverified trial number) the row becomes `Failed` and stays that way.
 
-**The trade-off: at most once, not at least once.** If the process dies between step 1 and step 3, the row stays `Claimed` and nobody resends it, because nobody can tell whether the message went out. The alternative (resend anything stuck in `Claimed` after a timeout) risks a duplicate SMS. For reminders, one visible gap in the send log is better than a double message, so this design picks at-most-once and makes the gap visible. *Exactly once* end to end would need the provider to de-duplicate on a key we send. Plain SMTP has no such thing, so the design doesn't count on it.
+**The trade-off (as first built): at most once.** If the process died between step 1 and step 3, the row stayed `Claimed` and nobody resent it, because nobody could tell whether the message went out. Milestone 4 accepted that gap and made it visible. A later upgrade closed it with claim leases; see [Delivery guarantees and crash recovery](#delivery-guarantees-and-crash-recovery-upgrade). *Exactly once* end to end would need the provider to de-duplicate on a key we send. Plain SMTP has no such thing, so the design doesn't count on it.
 
 **Alternatives considered.**
 
@@ -337,6 +337,7 @@ Sends  (the send log and the idempotency record)        AuditEntries  (append-on
   Status            varchar(20)       CHECK: Claimed, Sent, WillRetry, Failed, DryRun, NoAddress
   Attempts          int
   ClaimedBy         nvarchar(100)     which worker
+  LeaseExpiresUtc   datetimeoffset    null; while Claimed, when the claim runs out (added by the upgrade)
   LastError         nvarchar(1000)    null
   ProviderMessageId varchar(100)      null (Twilio SID, email Message-ID)
   CreatedUtc, UpdatedUtc, SentUtc
@@ -375,11 +376,37 @@ public interface INotifier
 | `Scheduler:Interval` | `00:01:00` | Time between runs |
 | `Scheduler:DryRun` | `false` | Record, don't send |
 | `Scheduler:CatchUpWindow` | `1.00:00:00` | How late a missed reminder (or retry) may still go out |
-| `Scheduler:MaxAttempts` | `3` | Delivery attempts per reminder |
+| `Scheduler:MaxAttempts` | `3` | Delivery attempts per reminder, counting recoveries |
+| `Scheduler:ClaimLease` | `00:05:00` | How long a worker owns a claim before another run may recover it |
 | `Notifications:Email` / `Sms` | `Log` | `Smtp` / `Twilio` for real delivery |
 | `Notifications:Smtp:CheckCertificateRevocation` | `true` | Set `false` if TLS fails with "incomplete certificate revocation check" (seen on macOS); the certificate itself is still validated |
 
-**Not in this milestone:** resending rows stuck in `Claimed` (by design, above), backoff between retries (a retry waits for the next run), paging beyond `limit`, and authentication.
+**Not in this milestone:** resending rows stuck in `Claimed` (added later, see below), backoff between retries (a retry waits for the next run), paging beyond `limit`, and authentication.
+
+### Delivery guarantees and crash recovery (upgrade)
+
+**The gap.** Claim-before-send made duplicates impossible, but a worker that stopped between claiming and saving the result (a crash, or a deploy restarting the app mid-send) left the row in `Claimed` forever. That reminder was silently never sent.
+
+**The decision: at least once, bounded.** A stuck claim is now resent. The cost is a possible duplicate, but only in one narrow case: the provider had accepted the message just before the worker died. For reminders, a missed message is worse than a rare second one, and the duplicate is bounded by `MaxAttempts`. Two alternatives were considered: flag stuck claims for a person to check (keeps at-most-once, but someone has to watch), and resend email but flag SMS (a duplicate SMS costs money). The second is a good refinement if real SMS goes live.
+
+**How it works.**
+
+1. **Every claim is a lease.** Claiming a new reminder or a retry sets `LeaseExpiresUtc = now + ClaimLease` (5 minutes, well above the 30-second notifier timeouts). Dry-run rows get no lease, because nothing is ever sent for them.
+2. **Each run recovers expired claims.** After retries, the scheduler selects rows that are `Claimed` with an expired lease, then decides per row:
+   - *Abandon* if the rule or item was deleted, every attempt is used up, or the reminder is past the catch-up window. The row becomes `Failed` with `LastError = "Outcome unknown: <reason>."`, since nobody knows whether the last attempt reached the person.
+   - Otherwise *reclaim and resend*, with the same compare-and-swap as retries:
+
+   ```sql
+   UPDATE Sends SET Attempts = Attempts + 1, ClaimedBy = @me, LeaseExpiresUtc = @now + @lease
+   WHERE Id = @id AND Status = 'Claimed' AND Attempts = @attemptsISaw
+   ```
+
+   Abandoning uses the same `WHERE`, so it can never fail a send another worker has just reclaimed. The query's `WHERE` only says "expired"; the decision lives in code, so "lost the race" (0 rows) is never confused with "didn't qualify".
+3. **The result write is fenced.** The hard case is a worker that isn't dead, just slow: its lease runs out, another worker recovers and resends, then the slow one finishes. Without a guard it would overwrite the newer result. So saving the outcome is also conditional, on `Status = 'Claimed' AND Attempts = @myAttempt`. `Attempts` is the *fencing token*: a number that only goes up, by one on every claim. If the write affects 0 rows, the result is stale: nothing is overwritten, the run audits `StaleResultIgnored` and counts it under "stale results", not "sent". A timestamp such as the lease expiry would be a weaker token, because it can tie, and a future heartbeat that extends a lease would change it without a takeover.
+
+Audit events added: `ClaimRecovered`, `ClaimAbandoned`, `StaleResultIgnored`. The migration also gives claims that were already stuck an expired lease, so they're recovered (or abandoned, if too old) on the first run after deploying.
+
+**How the tests prove it** (`CrashRecoveryTests`): a fake notifier "crashes" the worker mid-send by cancelling its shutdown token, so the claim is saved and the result never is. Tests cover the lease on new and retry claims, a claim still inside its lease left alone, an expired claim resent by the next run, two workers recovering the same claim with one winner (an interceptor pauses one just before its `UPDATE`), abandoning for used-up attempts, a stale claim and a deleted rule, dry run, and the slow worker whose late result must not overwrite the recovered send.
 
 ### Web UI (milestone 5)
 
@@ -475,7 +502,7 @@ The demo is a single instance on free tiers. Here is what I'd change, in order, 
 
 **5. The database.** Before anything else, add indexes for the hot queries, and keep the audit log from growing forever (partition `AuditEntries` and `Sends` by month and archive old partitions). After that: read replicas, or the Hyperscale tier, for the send-log and audit pages, so reads don't load the primary. Then shard by tenant once there are tenants. SQL Server is a comfortable fit well into millions of rows, and the scheduler's write load is one small insert and one update per reminder.
 
-**6. Operating it.** I'd send logs and metrics to Application Insights, using OpenTelemetry. The numbers to alert on are reminders due but not sent within N minutes, failed sends per hour, rows stuck in `Claimed` (each one is a possibly missed reminder under at-most-once) and run duration against the interval. I'd add deployment slots for zero-downtime swaps, and a health check that includes the database for readiness. I'd store secrets in Key Vault, read with the managed identity. And I'd add authentication (Entra ID or Entra External ID) with per-user ownership of rules and items, before a single real person uses it.
+**6. Operating it.** I'd send logs and metrics to Application Insights, using OpenTelemetry. The numbers to alert on are reminders due but not sent within N minutes, failed sends per hour, recovered and abandoned claims (each one is a crash mid-send, and a possible duplicate or missed reminder) and run duration against the interval. I'd add deployment slots for zero-downtime swaps, and a health check that includes the database for readiness. I'd store secrets in Key Vault, read with the managed identity. And I'd add authentication (Entra ID or Entra External ID) with per-user ownership of rules and items, before a single real person uses it.
 
 **7. What I'd keep.** The pure evaluator, the natural idempotency key, claim-before-send and the closed set of condition types. They're why the system can scale out without redesigning its core: correctness doesn't depend on there being one worker.
 
