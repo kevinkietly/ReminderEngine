@@ -88,6 +88,7 @@ public sealed class ReminderDbContext(DbContextOptions<ReminderDbContext> option
             send.HasIndex(s => new { s.RuleId, s.ItemId, s.FireDate }).IsUnique().HasDatabaseName(OccurrenceIndexName);
             send.HasIndex(s => s.CreatedUtc);
             send.HasIndex(s => new { s.Status, s.DueAtUtc });
+            send.HasIndex(s => new { s.Status, s.LeaseExpiresUtc });
 
             send.Property(s => s.Channel).HasConversion<string>().HasMaxLength(10).IsUnicode(false);
             send.Property(s => s.Status).HasConversion<string>().HasMaxLength(20).IsUnicode(false);

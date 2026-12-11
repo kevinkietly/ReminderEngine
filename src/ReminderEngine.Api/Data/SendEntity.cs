@@ -5,7 +5,10 @@ namespace ReminderEngine.Api.Data;
 /// <summary>Where a reminder is in its life. Stored as text.</summary>
 public enum SendStatus
 {
-    /// <summary>A worker has claimed it and is sending it now. Left as is if that worker crashes mid-send.</summary>
+    /// <summary>
+    /// A worker has claimed it and is sending it now. If that worker stops mid-send, the claim's lease
+    /// (<see cref="SendEntity.LeaseExpiresUtc"/>) runs out and a later run recovers it.
+    /// </summary>
     Claimed,
 
     /// <summary>The notifier accepted it.</summary>
@@ -56,6 +59,13 @@ public sealed class SendEntity
 
     /// <summary>The worker that made the latest claim.</summary>
     public required string ClaimedBy { get; set; }
+
+    /// <summary>
+    /// While <see cref="Status"/> is <see cref="SendStatus.Claimed"/>: when the claim's lease runs out.
+    /// Until then the claiming worker owns the send; after it, the scheduler treats that worker as gone
+    /// and another run may reclaim the row and send it again.
+    /// </summary>
+    public DateTimeOffset? LeaseExpiresUtc { get; set; }
 
     public string? LastError { get; set; }
 

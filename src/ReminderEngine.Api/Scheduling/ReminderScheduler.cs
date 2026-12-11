@@ -17,8 +17,9 @@ namespace ReminderEngine.Api.Scheduling;
 /// That holds across restarts, overlapping runs and several workers, with no locks held while sending.
 /// </para>
 /// <para>
-/// The trade-off is "at most once": if the process dies after claiming and before recording the result,
-/// the row stays <see cref="SendStatus.Claimed"/> and is not sent again automatically.
+/// A claim is a lease: it expires after <see cref="SchedulerOptions.ClaimLease"/>. If the worker dies
+/// after claiming and before recording the result, a later run finds the expired claim and sends it
+/// again. That makes delivery "at least once", bounded by <see cref="SchedulerOptions.MaxAttempts"/>.
 /// </para>
 /// </summary>
 public sealed partial class ReminderScheduler(
@@ -45,6 +46,7 @@ public sealed partial class ReminderScheduler(
         if (!_options.DryRun)
         {
             await RetryFailedAsync(windowStart, summary, cancellationToken);
+            await RecoverExpiredClaimsAsync(windowStart, summary, cancellationToken);
         }
 
         var rules = (await db.Rules.AsNoTracking().Where(r => r.IsEnabled).ToListAsync(cancellationToken))
@@ -110,6 +112,7 @@ public sealed partial class ReminderScheduler(
             Status = _options.DryRun ? SendStatus.DryRun : SendStatus.Claimed,
             Attempts = _options.DryRun ? 0 : 1,
             ClaimedBy = _options.WorkerId,
+            // TODO(Kevin, step 1): give a real (not dry-run) claim a lease that ends ClaimLease from now.
             CreatedUtc = now,
             UpdatedUtc = now,
         };
@@ -209,6 +212,7 @@ public sealed partial class ReminderScheduler(
                         .SetProperty(s => s.Attempts, s => s.Attempts + 1)
                         .SetProperty(s => s.ClaimedBy, workerId)
                         .SetProperty(s => s.UpdatedUtc, now),
+                    // TODO(Kevin, step 1): a retry is a new claim, so it needs a fresh lease too.
                     ct);
 
             if (claimed == 0)
@@ -223,6 +227,31 @@ public sealed partial class ReminderScheduler(
             await AppendAuditAsync(AuditEvent.RetryClaimed, $"Attempt {send.Attempts} of {max}.", send.RuleId, send.ItemId, send.Id, ct);
             await DeliverAsync(send, summary, ct);
         }
+    }
+
+    /// <summary>
+    /// Finds sends stuck in <see cref="SendStatus.Claimed"/> whose lease has run out (the worker that
+    /// claimed them stopped before saving a result) and sends them again.
+    /// </summary>
+    /// <remarks>
+    /// TODO(Kevin, step 2). Suggested shape, mirroring <see cref="RetryFailedAsync"/>:
+    /// <list type="number">
+    /// <item>Query candidates: Claimed, lease expired. Read Id and Attempts (your compare-and-swap values).</item>
+    /// <item>Decide: resend, or give up (attempts used up, past the catch-up window, rule or item deleted).
+    /// Giving up sets Failed with a LastError that says the outcome is unknown, audits
+    /// <see cref="AuditEvent.ClaimAbandoned"/> and counts <see cref="RunSummary.Abandoned"/>.</item>
+    /// <item>Resend: reclaim with a conditional ExecuteUpdate (only if still Claimed with the Attempts you
+    /// read): Attempts + 1, this worker, fresh lease. 0 rows means another worker won, so skip it.
+    /// 1 row: audit <see cref="AuditEvent.ClaimRecovered"/>, count <see cref="RunSummary.Recovered"/>,
+    /// reload the row and call <see cref="DeliverAsync"/>.</item>
+    /// </list>
+    /// The tests in CrashRecoveryTests describe the expected behaviour.
+    /// </remarks>
+    private Task RecoverExpiredClaimsAsync(DateTimeOffset windowStart, RunSummary summary, CancellationToken ct)
+    {
+        // Placeholder so the scaffold builds; replace it with the real thing.
+        _ = (windowStart, summary, ct, _options.ClaimLease);
+        return Task.CompletedTask;
     }
 
     private async Task DeliverAsync(SendEntity send, RunSummary summary, CancellationToken ct)
@@ -277,6 +306,10 @@ public sealed partial class ReminderScheduler(
 
         db.AuditEntries.Add(NewAudit(auditEvent, details, send.RuleId, send.ItemId, send.Id));
 
+        // TODO(Kevin, step 3): fence this write. If this worker's lease ran out and another worker has
+        // reclaimed the row (its Attempts moved on), this result is stale: don't overwrite the row; audit
+        // StaleResultIgnored and count RunSummary.StaleResults instead.
+
         // The message may already be out, so record the outcome even if shutdown has begun.
         await db.SaveChangesAsync(CancellationToken.None);
         db.ChangeTracker.Clear();
@@ -327,8 +360,19 @@ public sealed class RunSummary
 
     public int DuplicatesSkipped { get; set; }
 
-    public bool HasActivity => Sent + Failed + WillRetry + Retried + DryRun + NoAddress + DuplicatesSkipped > 0;
+    /// <summary>Expired claims this run reclaimed to send again.</summary>
+    public int Recovered { get; set; }
+
+    /// <summary>Expired claims this run gave up on.</summary>
+    public int Abandoned { get; set; }
+
+    /// <summary>Results this run didn't save because another worker had reclaimed the send.</summary>
+    public int StaleResults { get; set; }
+
+    public bool HasActivity =>
+        Sent + Failed + WillRetry + Retried + DryRun + NoAddress + DuplicatesSkipped + Recovered + Abandoned + StaleResults > 0;
 
     public override string ToString() =>
-        $"sent {Sent}, failed {Failed}, will retry {WillRetry}, retried {Retried}, dry run {DryRun}, no address {NoAddress}, duplicates skipped {DuplicatesSkipped}";
+        $"sent {Sent}, failed {Failed}, will retry {WillRetry}, retried {Retried}, recovered {Recovered}, abandoned {Abandoned}, " +
+        $"stale results {StaleResults}, dry run {DryRun}, no address {NoAddress}, duplicates skipped {DuplicatesSkipped}";
 }

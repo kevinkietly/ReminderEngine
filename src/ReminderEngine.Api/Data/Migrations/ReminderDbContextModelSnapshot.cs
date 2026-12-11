@@ -231,6 +231,9 @@ namespace ReminderEngine.Api.Data.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
 
+                    b.Property<DateTimeOffset?>("LeaseExpiresUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<string>("ProviderMessageId")
                         .HasMaxLength(100)
                         .IsUnicode(false)
@@ -267,6 +270,8 @@ namespace ReminderEngine.Api.Data.Migrations
                     b.HasIndex("ItemId");
 
                     b.HasIndex("Status", "DueAtUtc");
+
+                    b.HasIndex("Status", "LeaseExpiresUtc");
 
                     b.HasIndex("RuleId", "ItemId", "FireDate")
                         .IsUnique()
