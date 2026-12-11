@@ -356,29 +356,29 @@ public sealed partial class ReminderScheduler(
                     .SetProperty(s => s.UpdatedUtc, now),
                 CancellationToken.None);
 
-        db.ChangeTracker.Clear();               
+        db.ChangeTracker.Clear();
 
         if (saved == 0)
         {
-            // Don't increment summary.Sent/Succeeded/Failed, because the result is stale and therefore ignored.
+            // Don't increment summary.Sent/WillRetry/Failed, because the result is stale and therefore ignored.
             summary.StaleResults++;
             await AppendAuditAsync(AuditEvent.StaleResultIgnored, "Another worker reclaimed the send; this result is stale and was ignored.", send.RuleId, send.ItemId, send.Id, CancellationToken.None);
             return;
         }
 
         switch (send.Status)
-            {
-                case SendStatus.Sent:
-                    summary.Sent++;
-                    break;
-                case SendStatus.WillRetry:
-                    summary.WillRetry++;
-                    break;
-                case SendStatus.Failed:
-                    summary.Failed++;
-                    break;
-            }
-            await AppendAuditAsync(auditEvent, details, send.RuleId, send.ItemId, send.Id, ct); 
+        {
+            case SendStatus.Sent:
+                summary.Sent++;
+                break;
+            case SendStatus.WillRetry:
+                summary.WillRetry++;
+                break;
+            case SendStatus.Failed:
+                summary.Failed++;
+                break;
+        }
+        await AppendAuditAsync(auditEvent, details, send.RuleId, send.ItemId, send.Id, CancellationToken.None);
     }
 
     private async Task AppendAuditAsync(
