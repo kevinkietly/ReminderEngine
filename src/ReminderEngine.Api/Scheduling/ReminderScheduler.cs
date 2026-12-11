@@ -247,11 +247,43 @@ public sealed partial class ReminderScheduler(
     /// </list>
     /// The tests in CrashRecoveryTests describe the expected behaviour.
     /// </remarks>
-    private Task RecoverExpiredClaimsAsync(DateTimeOffset windowStart, RunSummary summary, CancellationToken ct)
+    private async Task RecoverExpiredClaimsAsync(DateTimeOffset windowStart, RunSummary summary, CancellationToken ct)
     {
-        // Placeholder so the scaffold builds; replace it with the real thing.
-        _ = (windowStart, summary, ct, _options.ClaimLease);
-        return Task.CompletedTask;
+        var expiredBefore = clock.GetUtcNow();
+        var max = _options.MaxAttempts;
+        var candidates = await db.Sends.AsNoTracking()
+            .Where(s => s.Status == SendStatus.Claimed && s.LeaseExpiresUtc < expiredBefore)
+            .OrderBy(s => s.DueAtUtc)
+            .Select(s => new { s.Id, s.Attempts })
+            .ToListAsync(ct);
+
+        foreach (var candidate in candidates)
+        {
+            var now = clock.GetUtcNow();
+            var workerId = _options.WorkerId;
+            var claimedLeaseExpired = await db.Sends
+                .Where(s => s.Id == candidate.Id && s.Status == SendStatus.Claimed && s.Attempts == candidate.Attempts)
+                .ExecuteUpdateAsync(
+                    set => set
+                        .SetProperty(s => s.Status, SendStatus.Claimed)
+                        .SetProperty(s => s.Attempts, s => s.Attempts + 1)
+                        .SetProperty(s => s.ClaimedBy, workerId)
+                        .SetProperty(s => s.UpdatedUtc, now)
+                        .SetProperty(s => s.LeaseExpiresUtc, now + _options.ClaimLease),
+                    ct);
+
+            if (claimedLeaseExpired == 0)
+            {
+                summary.DuplicatesSkipped++;
+                await AppendAuditAsync(AuditEvent.DuplicateSkipped, "Recovery already claimed by another worker; skipped.", sendId: candidate.Id, cancellationToken: ct);
+                continue;
+            }
+
+            var send = await db.Sends.SingleAsync(s => s.Id == candidate.Id, ct);
+            summary.Recovered++;
+            await AppendAuditAsync(AuditEvent.ClaimRecovered, $"Attempt {send.Attempts} of {max}.", send.RuleId, send.ItemId, send.Id, ct);
+            await DeliverAsync(send, summary, ct);
+        }
     }
 
     private async Task DeliverAsync(SendEntity send, RunSummary summary, CancellationToken ct)
