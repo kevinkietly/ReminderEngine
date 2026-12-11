@@ -345,19 +345,16 @@ public sealed partial class ReminderScheduler(
             details = $"Failed on attempt {send.Attempts}. {send.LastError}";
         }
 
-        // TODO(Kevin, step 3): fence this write. If this worker's lease ran out and another worker has
-        // reclaimed the row (its Attempts moved on), this result is stale: don't overwrite the row; audit
-        // StaleResultIgnored and count RunSummary.StaleResults instead.
-        var saved = await db.Sends.
-            Where(s => s.Id == send.Id && s.Status == SendStatus.Claimed && s.Attempts == send.Attempts).
-            ExecuteUpdateAsync(
+        var saved = await db.Sends
+            .Where(s => s.Id == send.Id && s.Status == SendStatus.Claimed && s.Attempts == send.Attempts)
+            .ExecuteUpdateAsync(
                 set => set
-                    .SetProperty(s => s.Status, SendStatus.Sent)
-                    .SetProperty(s => s.SentUtc, now)
+                    .SetProperty(s => s.Status, send.Status)
+                    .SetProperty(s => s.SentUtc, send.SentUtc)
                     .SetProperty(s => s.ProviderMessageId, result.ProviderMessageId)
                     .SetProperty(s => s.LastError, send.LastError)
                     .SetProperty(s => s.UpdatedUtc, now),
-                ct);
+                CancellationToken.None);
 
         db.ChangeTracker.Clear();               
 
@@ -365,12 +362,11 @@ public sealed partial class ReminderScheduler(
         {
             // Don't increment summary.Sent/Succeeded/Failed, because the result is stale and therefore ignored.
             summary.StaleResults++;
-            await AppendAuditAsync(AuditEvent.StaleResultIgnored, "Another worker reclaimed the send; this result is stale and was ignored.", send.RuleId, send.ItemId, send.Id, ct);
+            await AppendAuditAsync(AuditEvent.StaleResultIgnored, "Another worker reclaimed the send; this result is stale and was ignored.", send.RuleId, send.ItemId, send.Id, CancellationToken.None);
             return;
         }
-        else
-        {
-            switch (send.Status)
+
+        switch (send.Status)
             {
                 case SendStatus.Sent:
                     summary.Sent++;
@@ -382,8 +378,7 @@ public sealed partial class ReminderScheduler(
                     summary.Failed++;
                     break;
             }
-            db.AuditEntries.Add(NewAudit(auditEvent, details, send.RuleId, send.ItemId, send.Id)); 
-        }
+            await AppendAuditAsync(auditEvent, details, send.RuleId, send.ItemId, send.Id, ct); 
     }
 
     private async Task AppendAuditAsync(
