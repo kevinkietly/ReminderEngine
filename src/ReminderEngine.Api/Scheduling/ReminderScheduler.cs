@@ -240,7 +240,7 @@ public sealed partial class ReminderScheduler(
         var candidates = await db.Sends.AsNoTracking()
             .Where(s => s.Status == SendStatus.Claimed && s.LeaseExpiresUtc < expiredBefore)
             .OrderBy(s => s.DueAtUtc)
-            .Select(s => new { s.Id, s.Attempts, s.DueAtUtc, s.RuleId, RuleExists = db.Rules.Any(r => r.Id == s.RuleId), ItemExists = db.Items.Any(i => i.Id == s.ItemId) })
+            .Select(s => new { s.Id, s.Attempts, s.DueAtUtc, RuleExists = db.Rules.Any(r => r.Id == s.RuleId), ItemExists = db.Items.Any(i => i.Id == s.ItemId) })
             .ToListAsync(ct);
 
         foreach (var candidate in candidates)
@@ -249,19 +249,31 @@ public sealed partial class ReminderScheduler(
             var workerId = _options.WorkerId;
             if (candidate.Attempts >= max || candidate.DueAtUtc <= windowStart || !candidate.RuleExists || !candidate.ItemExists)
             {
-                var abandoned = await db.Sends
-                .Where(s => s.Id == candidate.Id && s.Status == SendStatus.Claimed && s.Attempts == candidate.Attempts)
-                .ExecuteUpdateAsync(
-                    set => set
-                        .SetProperty(s => s.Status, SendStatus.Failed)
-                        .SetProperty(s => s.LastError, $"Outcome unknown.")
-                        .SetProperty(s => s.UpdatedUtc, now),
-                    ct);
-                
-                if (abandoned == 1)
+                string? reason = candidate switch
                 {
-                    summary.Abandoned++;
-                    await AppendAuditAsync(AuditEvent.ClaimAbandoned, $"Abandoned attempt {candidate.Attempts} of {max}.", sendId: candidate.Id, cancellationToken: ct);
+                    { RuleExists: false } => "the rule was deleted",
+                    { ItemExists: false } => "the item was deleted",
+                    _ when candidate.Attempts >= max => $"all {max} attempts used",
+                    _ when candidate.DueAtUtc <= windowStart => $"too late to send",
+                    _ => null,
+                };
+                
+                if (reason is not null)
+                {
+                    var abandoned = await db.Sends
+                    .Where(s => s.Id == candidate.Id && s.Status == SendStatus.Claimed && s.Attempts == candidate.Attempts)
+                    .ExecuteUpdateAsync(
+                        set => set
+                            .SetProperty(s => s.Status, SendStatus.Failed)
+                            .SetProperty(s => s.LastError, $"Outcome unknown: {reason}.")
+                            .SetProperty(s => s.UpdatedUtc, now),
+                        ct);
+                
+                    if (abandoned == 1)
+                    {
+                        summary.Abandoned++;
+                        await AppendAuditAsync(AuditEvent.ClaimAbandoned, $"Abandoned because {reason}.", sendId: candidate.Id, cancellationToken: ct);
+                    }
                     continue;
                 }
             }
