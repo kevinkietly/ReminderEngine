@@ -233,20 +233,6 @@ public sealed partial class ReminderScheduler(
     /// Finds sends stuck in <see cref="SendStatus.Claimed"/> whose lease has run out (the worker that
     /// claimed them stopped before saving a result) and sends them again.
     /// </summary>
-    /// <remarks>
-    /// TODO(Kevin, step 2). Suggested shape, mirroring <see cref="RetryFailedAsync"/>:
-    /// <list type="number">
-    /// <item>Query candidates: Claimed, lease expired. Read Id and Attempts (your compare-and-swap values).</item>
-    /// <item>Decide: resend, or give up (attempts used up, past the catch-up window, rule or item deleted).
-    /// Giving up sets Failed with a LastError that says the outcome is unknown, audits
-    /// <see cref="AuditEvent.ClaimAbandoned"/> and counts <see cref="RunSummary.Abandoned"/>.</item>
-    /// <item>Resend: reclaim with a conditional ExecuteUpdate (only if still Claimed with the Attempts you
-    /// read): Attempts + 1, this worker, fresh lease. 0 rows means another worker won, so skip it.
-    /// 1 row: audit <see cref="AuditEvent.ClaimRecovered"/>, count <see cref="RunSummary.Recovered"/>,
-    /// reload the row and call <see cref="DeliverAsync"/>.</item>
-    /// </list>
-    /// The tests in CrashRecoveryTests describe the expected behaviour.
-    /// </remarks>
     private async Task RecoverExpiredClaimsAsync(DateTimeOffset windowStart, RunSummary summary, CancellationToken ct)
     {
         var expiredBefore = clock.GetUtcNow();
@@ -254,25 +240,42 @@ public sealed partial class ReminderScheduler(
         var candidates = await db.Sends.AsNoTracking()
             .Where(s => s.Status == SendStatus.Claimed && s.LeaseExpiresUtc < expiredBefore)
             .OrderBy(s => s.DueAtUtc)
-            .Select(s => new { s.Id, s.Attempts })
+            .Select(s => new { s.Id, s.Attempts, s.DueAtUtc, s.RuleId, RuleExists = db.Rules.Any(r => r.Id == s.RuleId), ItemExists = db.Items.Any(i => i.Id == s.ItemId) })
             .ToListAsync(ct);
 
         foreach (var candidate in candidates)
         {
             var now = clock.GetUtcNow();
             var workerId = _options.WorkerId;
-            var claimedLeaseExpired = await db.Sends
+            if (candidate.Attempts >= max || candidate.DueAtUtc <= windowStart || !candidate.RuleExists || !candidate.ItemExists)
+            {
+                var abandoned = await db.Sends
                 .Where(s => s.Id == candidate.Id && s.Status == SendStatus.Claimed && s.Attempts == candidate.Attempts)
                 .ExecuteUpdateAsync(
                     set => set
-                        .SetProperty(s => s.Status, SendStatus.Claimed)
+                        .SetProperty(s => s.Status, SendStatus.Failed)
+                        .SetProperty(s => s.LastError, $"Outcome unknown.")
+                        .SetProperty(s => s.UpdatedUtc, now),
+                    ct);
+                
+                if (abandoned == 1)
+                {
+                    summary.Abandoned++;
+                    await AppendAuditAsync(AuditEvent.ClaimAbandoned, $"Abandoned attempt {candidate.Attempts} of {max}.", sendId: candidate.Id, cancellationToken: ct);
+                    continue;
+                }
+            }
+            var reclaimed = await db.Sends
+                .Where(s => s.Id == candidate.Id && s.Status == SendStatus.Claimed && s.Attempts == candidate.Attempts)
+                .ExecuteUpdateAsync(
+                    set => set
                         .SetProperty(s => s.Attempts, s => s.Attempts + 1)
                         .SetProperty(s => s.ClaimedBy, workerId)
                         .SetProperty(s => s.UpdatedUtc, now)
                         .SetProperty(s => s.LeaseExpiresUtc, now + _options.ClaimLease),
                     ct);
 
-            if (claimedLeaseExpired == 0)
+            if (reclaimed == 0)
             {
                 summary.DuplicatesSkipped++;
                 await AppendAuditAsync(AuditEvent.DuplicateSkipped, "Recovery already claimed by another worker; skipped.", sendId: candidate.Id, cancellationToken: ct);
