@@ -112,7 +112,6 @@ public sealed partial class ReminderScheduler(
             Status = _options.DryRun ? SendStatus.DryRun : SendStatus.Claimed,
             Attempts = _options.DryRun ? 0 : 1,
             ClaimedBy = _options.WorkerId,
-            // TODO(Kevin, step 1): give a real (not dry-run) claim a lease that ends ClaimLease from now.
             LeaseExpiresUtc = _options.DryRun ? null : now + _options.ClaimLease,
             CreatedUtc = now,
             UpdatedUtc = now,
@@ -213,7 +212,6 @@ public sealed partial class ReminderScheduler(
                         .SetProperty(s => s.Attempts, s => s.Attempts + 1)
                         .SetProperty(s => s.ClaimedBy, workerId)
                         .SetProperty(s => s.UpdatedUtc, now)
-                    // TODO(Kevin, step 1): a retry is a new claim, so it needs a fresh lease too.
                         .SetProperty(s => s.LeaseExpiresUtc, now + _options.ClaimLease),
                     ct);
 
