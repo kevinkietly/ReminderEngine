@@ -21,8 +21,10 @@ public class SchedulerServiceTests(SqlServerFixture sqlServer)
         await client.PostAsJsonAsync("/api/rules", Requests.DueSoonRule());
         await client.PostAsJsonAsync("/api/items", Requests.CertificateItem());
 
+        // Wait for the send to finish, not just appear: the row exists (as Claimed) from the moment the
+        // worker claims it, a few milliseconds before the result is saved.
         List<SendResponse>? sends = [];
-        for (var i = 0; i < 100 && sends is not { Count: > 0 }; i++)
+        for (var i = 0; i < 100 && sends is not [{ Status: not "Claimed" }]; i++)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(200));
             sends = await client.GetFromJsonAsync<List<SendResponse>>("/api/sends");

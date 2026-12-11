@@ -25,6 +25,14 @@ public sealed class SchedulerOptions
     [Range(1, 10)]
     public int MaxAttempts { get; set; } = 3;
 
+    /// <summary>
+    /// How long a worker owns a claimed send. If its result isn't saved by then, the worker is assumed
+    /// to have stopped and a later run sends it again (counting as an attempt). Keep it well above the
+    /// notifier timeouts, or a slow but healthy send will be sent twice.
+    /// </summary>
+    [Range(typeof(TimeSpan), "00:01:00", "1.00:00:00")]
+    public TimeSpan ClaimLease { get; set; } = TimeSpan.FromMinutes(5);
+
     /// <summary>Names this worker in the send log and audit log. Defaults to the machine name plus a random suffix.</summary>
     [MaxLength(100)]
     public string WorkerId { get; set; } = $"{Environment.MachineName}-{Guid.NewGuid().ToString("N")[..6]}";

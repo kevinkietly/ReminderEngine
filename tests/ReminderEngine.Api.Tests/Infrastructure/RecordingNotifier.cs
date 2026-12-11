@@ -11,7 +11,7 @@ namespace ReminderEngine.Api.Tests.Infrastructure;
 public sealed class RecordingNotifier(Channel channel) : INotifier
 {
     private readonly ConcurrentQueue<Notification> _sent = new();
-    private readonly ConcurrentQueue<Func<Notification, SendResult>> _scripted = new();
+    private readonly ConcurrentQueue<Func<Notification, Task<SendResult>>> _scripted = new();
 
     public Channel Channel { get; } = channel;
 
@@ -23,14 +23,19 @@ public sealed class RecordingNotifier(Channel channel) : INotifier
     {
         foreach (var outcome in outcomes)
         {
-            _scripted.Enqueue(outcome);
+            _scripted.Enqueue(message => Task.FromResult(outcome(message)));
         }
     }
 
-    public Task<SendResult> SendAsync(Notification message, CancellationToken cancellationToken)
+    /// <summary>
+    /// Queues one asynchronous outcome for the next call. The test can do work while the "provider"
+    /// is still busy, for example let another worker run, before the result comes back.
+    /// </summary>
+    public void ThenAwait(Func<Notification, Task<SendResult>> outcome) => _scripted.Enqueue(outcome);
+
+    public async Task<SendResult> SendAsync(Notification message, CancellationToken cancellationToken)
     {
         _sent.Enqueue(message);
-        var result = _scripted.TryDequeue(out var outcome) ? outcome(message) : SendResult.Success($"fake-{_sent.Count}");
-        return Task.FromResult(result);
+        return _scripted.TryDequeue(out var outcome) ? await outcome(message) : SendResult.Success($"fake-{_sent.Count}");
     }
 }

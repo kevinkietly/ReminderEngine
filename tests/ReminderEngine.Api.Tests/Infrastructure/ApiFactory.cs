@@ -62,6 +62,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     public FakeClock Clock { get; } = new(new DateTimeOffset(2026, 3, 2, 17, 0, 0, TimeSpan.Zero));
 
+    /// <summary>The scheduler's claim lease in tests (the production default).</summary>
+    public static readonly TimeSpan ClaimLease = TimeSpan.FromMinutes(5);
+
     /// <summary>Stands in for email delivery. Records what it was asked to send.</summary>
     public RecordingNotifier Email { get; } = new(Channel.Email);
 
@@ -78,7 +81,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             CreateDbContext(interceptors),
             [Email, Sms],
             Clock,
-            Options.Create(new SchedulerOptions { DryRun = dryRun, WorkerId = workerId, MaxAttempts = maxAttempts }),
+            Options.Create(new SchedulerOptions { DryRun = dryRun, WorkerId = workerId, MaxAttempts = maxAttempts, ClaimLease = ClaimLease }),
             NullLogger<ReminderScheduler>.Instance);
 
     /// <summary>Creates the database and applies every migration, like <c>dotnet ef database update</c>.</summary>

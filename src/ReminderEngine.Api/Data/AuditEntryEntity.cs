@@ -35,6 +35,15 @@ public enum AuditEvent
     RuleDeleted,
 
     ItemDeleted,
+
+    /// <summary>A claim's lease ran out before its result was saved; this worker reclaimed it to send again.</summary>
+    ClaimRecovered,
+
+    /// <summary>A claim's lease ran out and it can't be sent again (attempts used up, too late, or the rule or item was deleted).</summary>
+    ClaimAbandoned,
+
+    /// <summary>A worker finished a send after its lease had run out and another worker had reclaimed the row, so its result was not saved.</summary>
+    StaleResultIgnored,
 }
 
 /// <summary>The <c>AuditEntries</c> table: an append-only record of scheduler decisions and rule changes.</summary>
